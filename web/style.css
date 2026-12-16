@@ -107,6 +107,9 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;margin-top:
 .btn.primary{background:var(--gold);border-color:var(--gold);color:#1a1407;font-weight:600;padding:11px 16px}
 .btn.primary:disabled{opacity:.45;cursor:not-allowed}
 .btn.sm{padding:6px 9px;font-size:11.5px}
+#autoBtn.on{background:var(--gold);border-color:var(--gold);color:#1a1407;font-weight:600}
+.auto-tag{position:absolute;left:10px;top:10px;z-index:5;pointer-events:none;background:rgba(24,34,43,.9);
+  border:1px solid var(--gold);border-radius:6px;padding:4px 9px;font-size:11px;color:var(--gold);letter-spacing:.5px}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:10px}
 .card{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 7px;text-align:center;cursor:pointer;min-height:76px}

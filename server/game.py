@@ -41,6 +41,8 @@ CONFIG: Dict[str, Any] = {
         "abyssStage": 5,       # 第 5 关起深渊系棋子进入商店
     },
     "faith": {"prayHp": 0.08, "desAtk": 0.18, "corruptionLimit": 3, "backlashHp": -0.20},
+    # 战斗托管：服务端按节奏逐步推进我方 AI，每步 = 一个单位的一整套动作
+    "auto": {"delay": 0.30, "defendHp": 0.45, "moveBonus": 6},
     "lines": {
         "elder": {"name": "旧神 · 血誓", "short": "旧神"},
         "covenant": {"name": "新神 · 律法", "short": "新神"},
@@ -184,8 +186,10 @@ class Game:
         self.rng = random.Random(self.seed)
         self.uid_seq = 1
         self.fid_seq = 1
+        self.ai_driving = False        # 托管推进中：允许 AI 内部调用玩家动作接口
         self.state: Dict[str, Any] = {
             "wave": 1,                 # 内部沿用 wave 作为关卡序号，快照同时给出 stage
+            "auto": False,             # 战斗托管开关（仅 battle 阶段可开）
             "gold": CONFIG["econ"]["startGold"],
             "life": CONFIG["lifeStart"],
             "phase": "prep",           # prep | battle | reward | over
@@ -470,7 +474,8 @@ class Game:
         s["phase"] = "battle"
         s["sel"] = None
         self.battle = self.build_fighters()
-        self.battle.update({"round": 1, "side": "player", "over": False, "enemyQueue": []})
+        self.battle.update({"round": 1, "side": "player", "over": False, "enemyQueue": [],
+                            "autoDone": set()})  # 本回合已由 AI 处理过的我方单位
         syn, plan = self.battle["syn"], self.battle["plan"]
         self.log("第 " + str(s["wave"]) + " 关开战｜敌方 " + str(plan["level"]) + " 级 · " +
                  str(plan["star"]) + "★ × " + str(plan["count"]) +
@@ -538,6 +543,7 @@ class Game:
         if not b or b["over"]:
             return
         b["side"] = "player"
+        b["autoDone"] = set()
         self.state["sel"] = None
         self.charge_up("mine")
         self.log("— 第 " + str(b["round"]) + " 回合 · 我方行动 —")
@@ -633,8 +639,10 @@ class Game:
         return True
 
     def can_player_act(self) -> bool:
+        # 托管期间拒绝手动操作；ai_driving 为真时是服务端 AI 在内部复用这些接口
         return (self.state["phase"] == "battle" and self.battle is not None
-                and not self.battle["over"] and self.battle["side"] == "player")
+                and not self.battle["over"] and self.battle["side"] == "player"
+                and (not self.state["auto"] or self.ai_driving))
 
     def actions_left(self) -> int:
         return sum(1 for f in self.alive("mine") if not f["moved"] or f["attacks"] > 0)
@@ -756,29 +764,135 @@ class Game:
             return min(foes, key=lambda e: e["hp"])
         return min(foes, key=lambda e: (md(f, e), e["hp"]))
 
-    def enemy_act(self, f: Dict[str, Any]) -> None:
-        foes = self.alive("mine")
+    def ai_move(self, f: Dict[str, Any], foes: List[Dict[str, Any]]) -> None:
+        """AI 移动：BFS 可达格中挑最近敌人、且能进入射程优先的位置。"""
+        b = self.battle
+        if not b or not foes or f["moved"]:
+            return
+        reach = self.reachable(f, CONFIG["moveRange"])
+        if not reach:
+            return
+        cur = min(md(f, e) for e in foes)
+        best, best_d, best_hit, score = None, cur, False, 1e9
+        for c in reach.values():
+            ds = [abs(c["x"] - e["x"]) + abs(c["y"] - e["y"]) for e in foes]
+            d = min(ds)
+            hit_any = any(v <= f["range"] for v in ds)
+            val = d * 10 + c["d"] - (CONFIG["auto"]["moveBonus"] if hit_any else 0)
+            if val < score:
+                score, best, best_d, best_hit = val, c, d, hit_any
+        if best and (best_d < cur or best_hit):
+            f["x"], f["y"], f["moved"] = best["x"], best["y"], True
+            tag = "我方" if f["side"] == "mine" else "敌方"
+            self.log("[R" + str(b["round"]) + "·" + tag + "] " + f["name"] + " 移动至 " + fmt(f["x"], f["y"]))
+            self.check_battle_end()
+
+    def ai_target(self, f: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """我方托管：射程内集火可击杀 / 最低血目标；敌方沿用原有最近优先策略。"""
+        if f["side"] != "mine":
+            return self.pick_target(f)
+        foes = [e for e in self.alive("enemy") if md(f, e) <= f["range"]]
+        if not foes:
+            return None
+        return min(foes, key=lambda e: (0 if e["hp"] <= hit(f) else 1, e["hp"], md(f, e)))
+
+    def ai_skill_decision(self, f: Dict[str, Any]) -> Optional[str]:
+        """托管 AI 技能判断：None=不放，''=自身/团队技能，否则为目标 id。仅我方托管使用。"""
+        s = f["skill"]
+        if not s or f["skillCd"] > 0 or f["attacks"] <= 0:
+            return None
+        typ = s["type"]
+        allies = self.alive("mine")
+        weak = min(allies, key=lambda a: a["hp"] / a["maxHp"]) if allies else None
+        ratio = weak["hp"] / weak["maxHp"] if weak else 1.0
+        if typ in SELF_SKILLS:
+            if typ == "heal" and ratio < 0.65:
+                return ""
+            if typ == "shieldAlly" and ratio < 0.75:
+                return ""
+            if typ == "shield" and f["hp"] / f["maxHp"] < 0.60:
+                return ""
+            if typ == "aura" and not f["auraRounds"]:
+                return ""
+            if typ == "assassin" and not f["moved"] and self.pick_target(f) is None:
+                return ""
+            return None
+        t = self.ai_target(f)
+        if not t:
+            return None
+        if typ in ("double", "maxhp", "slow"):
+            foes = [e for e in self.alive("enemy") if md(f, e) <= f["range"]]
+            if foes:
+                return min(foes, key=lambda e: e["hp"])["id"]
+        return t["id"]
+
+    def ai_act(self, f: Dict[str, Any]) -> None:
+        """一个单位的一整套 AI 动作：技能 → 靠近 → 连续攻击 → 残血防御。"""
+        b = self.battle
+        if not b or b["over"] or f["hp"] <= 0 or self.state["phase"] != "battle":
+            return
+        side = f["side"]
+        foes = self.alive("enemy" if side == "mine" else "mine")
         if not foes:
             return
-        t = self.pick_target(f)
+        if side == "mine":   # 敌方 AI 保持被动技能，避免难度突变
+            sk = self.ai_skill_decision(f)
+            if sk is not None:
+                self.use_skill(f, sk or None)
+                if b["over"] or self.state["phase"] != "battle":
+                    return
+        t = self.ai_target(f)
         if not t and not f["moved"]:
-            reach = self.reachable(f, CONFIG["moveRange"])
-            cur = min(md(f, e) for e in foes)
-            best, score = None, 1e9
-            for c in reach.values():
-                d = min(abs(c["x"] - e["x"]) + abs(c["y"] - e["y"]) for e in foes)
-                val = d * 10 + c["d"]
-                if val < score:
-                    score, best = val, c
-            if best and score / 10 < cur:
-                f["x"], f["y"], f["moved"] = best["x"], best["y"], True
-                self.log("[R" + str(self.battle["round"]) + "·敌方] " + f["name"] + " 移动至 " + fmt(f["x"], f["y"]))
-            t = self.pick_target(f)
+            self.ai_move(f, foes)
+            t = self.ai_target(f)
         guard = 0
-        while t and f["attacks"] > 0 and self.battle and self.state["phase"] == "battle" and guard < 3:
+        while (t and f["attacks"] > 0 and self.battle and self.state["phase"] == "battle"
+               and guard < 3):
             self.do_attack(f, t)
-            t = self.pick_target(f)
+            t = self.ai_target(f)
             guard += 1
+        if (side == "mine" and not t and f["attacks"] > 0 and not f["moved"]
+                and f["hp"] / f["maxHp"] < CONFIG["auto"]["defendHp"]):
+            self.act(f["id"], "defend")
+
+    def enemy_act(self, f: Dict[str, Any]) -> None:
+        """敌方单位行动沿用同一套 AI（不含主动技能与防御）。"""
+        self.ai_act(f)
+
+    # ------------------------------------------------------- 战斗托管 / 自动 AI
+    def toggle_auto(self, on: bool) -> bool:
+        s = self.state
+        if on and (s["phase"] != "battle" or not self.battle or self.battle["over"]):
+            return False
+        s["auto"] = bool(on)
+        self.log("托管开启：我方行动由 AI 接管，可随时点按钮手动接管。" if s["auto"]
+                 else "托管关闭：恢复手动指挥。")
+        return True
+
+    def auto_running(self) -> bool:
+        return bool(self.state["auto"]) and self.state["phase"] == "battle" \
+            and self.battle is not None and not self.battle["over"]
+
+    def auto_step(self) -> bool:
+        """推进一步托管：一个我方单位行动；全部行动完则结束回合并结算敌方回合。
+        返回托管是否应继续（战斗结束或被取消时为 False）。"""
+        if not self.auto_running():
+            return False
+        b = self.battle
+        self.ai_driving = True
+        try:
+            pending = [f for f in self.alive("mine") if f["id"] not in b.get("autoDone", set())]
+            if pending:
+                f = sorted(pending, key=lambda u: (
+                    -u["aps"], min((md(u, e) for e in self.alive("enemy")), default=99), u["id"]))[0]
+                self.ai_act(f)
+                if self.battle:
+                    self.battle.setdefault("autoDone", set()).add(f["id"])
+            elif self.end_turn():
+                self.resolve_enemy_turn()
+        finally:
+            self.ai_driving = False
+        return self.auto_running()
 
     def end_turn(self) -> bool:
         if not self.can_player_act():
@@ -896,6 +1010,9 @@ class Game:
             else:
                 s["phase"] = "prep"
                 self.roll_shop()
+        if s["auto"]:
+            s["auto"] = False
+            self.log("战斗结束，托管自动关闭。")
         self.battle = None
         s["sel"] = None
 
@@ -914,6 +1031,7 @@ class Game:
             "choice": s["choice"],
             "pendingBacklash": s["pendingBacklash"],
             "result": s["result"],
+            "auto": s["auto"],
             "logs": s["logs"][-9:],
             "maxDeploy": CONFIG["maxDeploy"],
             "constants": {
@@ -924,6 +1042,7 @@ class Game:
                 "weaponTiers": CONFIG["weaponTiers"],
                 "weaponTierNames": CONFIG["weaponTierNames"],
                 "corruptionLimit": CONFIG["faith"]["corruptionLimit"],
+                "autoDelay": CONFIG["auto"]["delay"],
             },
             "stagePlan": stage_plan(s["wave"]),
             "weapons": [dict(w, mods=dict(w["mods"])) for w in s["weapons"]],
@@ -968,6 +1087,7 @@ class Game:
                 "round": b["round"], "side": b["side"], "over": b["over"],
                 "mineCount": len(self.alive("mine")), "enemyCount": len(self.alive("enemy")),
                 "actionsLeft": self.actions_left(),
+                "autoDone": len(b.get("autoDone", set())),
                 "enemyRemaining": len(b["enemyQueue"]),
                 "stage": s["wave"], "weaponTier": len(s["weapons"]), "plan": b["plan"],
             }

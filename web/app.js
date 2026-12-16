@@ -65,6 +65,8 @@ function renderStats(){
     ' 阶 · 本局种子 ' + (state.seed || '—') + '（重新开始会生成新挑战）';
 }
 function countUnits(side){ return state.board.filter(function(u){ return u && (!side || u.side === side); }).length; }
+/* 托管中锁定全部手动交互，避免与服务端 AI 抢操作 */
+function autoLocked(){ return !!(state && state.phase === 'battle' && state.auto); }
 function lineColor(line){ return line === 'elder' ? 'elder' : line === 'covenant' ? 'covenant' : 'abyss'; }
 
 function renderShop(){
@@ -193,7 +195,12 @@ function renderPanels(){
   $('deployBtn').disabled = !prep;
   $('startBtn').disabled = !prep;
   var end = $('endTurnBtn');
-  end.style.display = (state.phase === 'battle' && state.battle && state.battle.side === 'player') ? '' : 'none';
+  end.style.display = (state.phase === 'battle' && state.battle && state.battle.side === 'player' && !state.auto) ? '' : 'none';
+  var autoBtn = $('autoBtn');
+  autoBtn.style.display = state.phase === 'battle' ? '' : 'none';
+  autoBtn.className = 'btn sm' + (state.auto ? ' on' : '');
+  autoBtn.textContent = state.auto ? '取消托管 · 手动接管' : '托管 · AI 接管';
+  autoBtn.title = state.auto ? '立即停止 AI，恢复手动指挥' : '我方行动交由服务端 AI 自动完成';
   var msg = $('actionMsg');
   var plan = state.stagePlan || {};
   if (prep){
@@ -210,12 +217,14 @@ function renderPanels(){
   else if (state.phase === 'battle'){
     msg.innerHTML = '<b>第 ' + state.battle.round + ' 回合 · ' +
       (state.battle.side === 'player' ? '我方行动' : '敌方行动') + '</b>｜我方 ' + state.battle.mineCount +
-      ' · 敌方 ' + state.battle.enemyCount + '｜可行动 ' + state.battle.actionsLeft;
+      ' · 敌方 ' + state.battle.enemyCount +
+      (state.auto ? '｜<b>托管中：AI 接管</b>（点「取消托管」手动接管）' : '｜可行动 ' + state.battle.actionsLeft);
   } else msg.textContent = '本局挑战结束，点右上角「重新开始」开一局新的随机挑战。';
   if (state.phase === 'battle'){
     $('battleInfo').textContent = '第 ' + state.battle.round + ' / ' + state.constants.maxRounds +
       ' 回合｜我方 ' + state.battle.mineCount + ' · 敌方 ' + state.battle.enemyCount +
-      '｜当前模式：' + (mode ? ({move:'移动', attack:'攻击', skill:'技能'}[mode]) : '选择棋子');
+      (state.auto ? '｜托管中：' + (state.battle.autoDone || 0) + '/' + state.battle.mineCount + ' 单位已行动'
+                  : '｜当前模式：' + (mode ? ({move:'移动', attack:'攻击', skill:'技能'}[mode]) : '选择棋子'));
   }
   $('faithHint').textContent = state.pendingBacklash
     ? '⚠ 深渊反噬待生效：下一场全队 -20% 生命。腐化 ' + state.corruption + '/3'
@@ -260,8 +269,13 @@ function renderBoard(){
     if (!f || f.hp <= 0) return;
     board.appendChild(unitNode(f));
   });
-  if (state.phase === 'battle' && sel && state.battle && state.battle.side === 'player') renderCmd(board, sel);
+  if (state.phase === 'battle' && sel && state.battle && state.battle.side === 'player' && !state.auto) renderCmd(board, sel);
   else clearCmd();
+  if (autoLocked()){
+    var tag = document.createElement('div'); tag.className = 'auto-tag';
+    tag.textContent = 'AI 托管中 · 第 ' + state.battle.round + ' 回合';
+    board.appendChild(tag);
+  }
   if (state.phase === 'reward') renderReward(board);
   if (state.phase === 'over'){
     var ov = document.createElement('div'); ov.className = 'overlay';
@@ -403,6 +417,7 @@ function renderCmd(board, sel){
   });
 }
 function onCommand(o){
+  if (autoLocked()) return;
   var f = state.selected;
   if (!f) return;
   if (o.id === 'cancel'){ mode = null; post('/api/select', {room:ROOM, fid:null}); return; }
@@ -421,6 +436,7 @@ function onCommand(o){
 /* -------------------------------------------------------------- 点击交互 */
 $('board').addEventListener('click', function(e){
   if (suppressClick){ suppressClick = false; return; }
+  if (autoLocked()) return;
   var t = e.target;
   var unitEl = t.closest ? t.closest('.unit') : null;
   var cmdEl = t.closest ? t.closest('.cmd') : null;
@@ -455,6 +471,7 @@ $('board').addEventListener('click', function(e){
 
 /* -------------------------------------------------------------- 拖动交互 */
 function dragLegal(d, x, y){
+  if (autoLocked()) return false;
   if (state.phase === 'prep') return x < state.constants.deployCols;
   if (!state.battle || state.battle.side !== 'player') return false;
   var f = state.board.filter(function(u){ return u && u.id === d.id; })[0];
@@ -489,7 +506,7 @@ document.addEventListener('pointerdown', function(e){
     var f = state.board.filter(function(u){ return u && u.id === unitEl.dataset.fid; })[0];
     if (!f) return;
     if (state.phase === 'prep' && f.side === 'mine') drag = {kind:'board', uid:f.uid, sx:e.clientX, sy:e.clientY, label:f.name};
-    else if (state.phase === 'battle' && state.battle && state.battle.side === 'player' && f.side === 'mine')
+    else if (state.phase === 'battle' && state.battle && state.battle.side === 'player' && !state.auto && f.side === 'mine')
       drag = {kind:'fighter', id:f.id, sx:e.clientX, sy:e.clientY, label:f.name};
   }
 });
@@ -564,6 +581,7 @@ $('rerollBtn').addEventListener('click', function(){ post('/api/reroll', {room:R
 $('deployBtn').addEventListener('click', function(){ post('/api/autodeploy', {room:ROOM}); });
 $('startBtn').addEventListener('click', function(){ post('/api/start', {room:ROOM}); });
 $('endTurnBtn').addEventListener('click', function(){ post('/api/endturn', {room:ROOM}); });
+$('autoBtn').addEventListener('click', function(){ post('/api/auto', {room:ROOM, on:!state.auto}); });
 $('newBtn').addEventListener('click', function(){ if (confirm('重新开始本局？')) post('/api/new', {room:ROOM}); });
 
 /* ------------------------------------------------------------ WebSocket */

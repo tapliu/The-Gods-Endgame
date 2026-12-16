@@ -13,12 +13,12 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .game import manager
+from .game import CONFIG, manager
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 
-app = FastAPI(title="诸神残局 · 单机肉鸽挑战", version="4.0")
+app = FastAPI(title="诸神残局 · 单机肉鸽挑战", version="4.1")
 app.mount("/static", StaticFiles(directory=str(WEB)), name="static")
 
 
@@ -54,6 +54,10 @@ class SelectReq(RoomReq):
     fid: Optional[str] = None
 
 
+class AutoReq(RoomReq):
+    on: bool = True
+
+
 class ActReq(RoomReq):
     fid: str
     action: str
@@ -84,6 +88,25 @@ class Hub:
 
 
 hub = Hub()
+auto_tasks: Dict[str, asyncio.Task] = {}
+
+
+async def auto_loop(room: str, player_id: Optional[str]) -> None:
+    """托管后台驱动：按固定节奏逐步推进服务端 AI，每步广播全量快照。"""
+    try:
+        while True:
+            await asyncio.sleep(CONFIG["auto"]["delay"])
+            g = manager.get(room)
+            if not g.auto_running():
+                break
+            more = g.auto_step()
+            await publish(room, player_id, "auto:step")
+            if not more:
+                break
+    except asyncio.CancelledError:
+        pass
+    finally:
+        auto_tasks.pop(room, None)
 
 
 async def publish(room: str, player_id: Optional[str], action: str) -> Dict[str, Any]:
@@ -112,6 +135,9 @@ def get_state(room: str = "solo") -> Dict[str, Any]:
 
 @app.post("/api/new")
 async def new_game(req: NewReq) -> Dict[str, Any]:
+    task = auto_tasks.pop(req.room, None)
+    if task:
+        task.cancel()
     manager.new_game(req.room, req.seed)
     return await publish(req.room, req.playerId, "new")
 
@@ -193,6 +219,23 @@ async def step(req: RoomReq) -> Dict[str, Any]:
     g = manager.get(req.room)
     g.step_enemy()
     return await publish(req.room, req.playerId, "step")
+
+
+@app.post("/api/auto")
+async def auto(req: AutoReq) -> Dict[str, Any]:
+    """开关战斗托管；开启后由服务端后台任务逐步驱动我方 AI，直到战斗结束或手动接管。"""
+    g = manager.get(req.room)
+    ok = g.toggle_auto(req.on)
+    if ok and req.on and req.room not in auto_tasks:
+        auto_tasks[req.room] = asyncio.create_task(auto_loop(req.room, req.playerId))
+    return await publish(req.room, req.playerId, "auto:" + ("on" if req.on else "off"))
+
+
+@app.post("/api/autostep")
+async def auto_step(req: RoomReq) -> Dict[str, Any]:
+    """单步推进托管（调试 / 确定性测试用）；仅在托管开启时生效。"""
+    manager.get(req.room).auto_step()
+    return await publish(req.room, req.playerId, "auto:step")
 
 
 @app.websocket("/ws/{room}")

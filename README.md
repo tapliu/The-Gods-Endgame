@@ -4,7 +4,7 @@
 
 灵感来自 Dota 自走棋系与经典格子战棋的**机制与气质**，设定全部原创，不借用任何版权期内的专有名词与美术。
 
-- 当前版本：**v0.3.0**（单机肉鸽挑战关卡版）
+- 当前版本：**v0.3.1**（单机肉鸽挑战关卡 + 战斗托管 AI 版）
 - 设计/开发文档：`game-design/游戏开发大纲.md`
 - 规则与边界：`RULES.md`
 
@@ -70,6 +70,9 @@
   - **防御**：获得 8 护盾并结束该单位本回合行动。
   - **技能**：每单位 1 个，使用后冷却 3 回合；定向技能需先点技能、再点红框敌人，再点一次技能可取消；自身/友方技能点击即生效。
 - **回合**：点「结束回合」后敌方按攻速降序逐个行动；可跳过敌方演示。每关上限 18 回合，超时按双方剩余生命判定。
+- **托管 · AI 接管（v0.3.1）**：战斗中点操作栏「托管 · AI 接管」，由**服务端权威 AI** 按 0.3 秒/步自动完成我方移动、攻击、技能、防御与回合切换；每步广播全量状态，3D 棋子与战斗日志同步刷新。棋盘显示「AI 托管中」角标，可随时点「取消托管 · 手动接管」立即恢复手动指挥；战斗结束自动关闭托管（不会自动跳过备战或武器三选一）。
+  - AI 策略：射程内优先集火可击杀/最低血目标，无目标则 BFS 选「能进入射程且最近敌人」的格子移动，之后用完攻击次数；残血且无目标时防御；技能按类型与血线自动判断（治疗/护盾/光环/突袭/定向爆发），敌方 AI 沿用原有最近优先策略且不放主动技能。
+  - 托管期间服务端拒绝手动 `select` / `act` / `endturn`，前端也锁定点击、拖动与小窗，避免抢操作。
 
 ### 战斗数值
 
@@ -178,15 +181,15 @@
 
 ## 技术架构
 
-- `server/game.py`：权威规则核心——CONFIG、`stage_plan()` 关卡成长、`weapon_mods()` 5 阶武器、商店/三合一升星/布阵、羁绊、回合制战斗、敌方 AI、关卡结算与奖励阶段、房间表 `GameManager`。
-- `server/main.py`：FastAPI——静态页面、REST 操作（含 `/api/pickweapon`）、WebSocket 房间广播。
+- `server/game.py`：权威规则核心——CONFIG、`stage_plan()` 关卡成长、`weapon_mods()` 5 阶武器、商店/三合一升星/布阵、羁绊、回合制战斗、`ai_act()` / `auto_step()` 托管 AI、关卡结算与奖励阶段、房间表 `GameManager`。
+- `server/main.py`：FastAPI——静态页面、REST 操作（含 `/api/pickweapon`、`/api/auto`、`/api/autostep`）、WebSocket 房间广播、每房间一个 `auto_loop` 后台任务按节奏驱动托管并逐步广播。
 - `web/`：原生 HTML/CSS/JS，只渲染服务端快照并提交操作，不本地判定战斗；`scene3d.js` 为 Three.js GLB 棋子渲染层。
 - `tools/gen_models.py`：程序化生成 9 个 GLB 模型、PBR 贴图、骨架与动画（离线工具，不参与运行时）。
 - 运行时依赖：fastapi / uvicorn / websockets（见 `requirements.txt`），无 npm、无前端框架、无账号系统、无外部资源；Three.js 已本地化为静态文件。建模依赖（numpy/pillow/trimesh/scipy）仅在重新生成模型时需要。
 
 ### REST API
 
-`/api/state`、`/api/new`（可传 `seed`）、`/api/buy`、`/api/reroll`、`/api/deploy`、`/api/unplace`、`/api/autodeploy`、`/api/faith`、**`/api/pickweapon`**、`/api/start`、`/api/select`、`/api/act`、`/api/endturn`。快照 `phase` 为 `prep | battle | reward | over`，`reward` 阶段 `start` 被阻断。
+`/api/state`、`/api/new`（可传 `seed`）、`/api/buy`、`/api/reroll`、`/api/deploy`、`/api/unplace`、`/api/autodeploy`、`/api/faith`、**`/api/pickweapon`**、`/api/start`、`/api/select`、`/api/act`、`/api/endturn`、`/api/step`、**`/api/auto`**（`{on:true|false}` 开关托管）、**`/api/autostep`**（单步推进，调试/确定性测试用）。快照 `phase` 为 `prep | battle | reward | over`，`reward` 阶段 `start` 被阻断；`auto` 表示托管开关，`battle.autoDone` 为本回合已由 AI 处理的单位数，`constants.autoDelay` 为每步间隔。
 
 ### WebSocket 与多人预留
 
@@ -220,10 +223,10 @@ zizouqi/
 
 ## 验证状态
 
-- 服务端：`.venv` 已装依赖；`py_compile` 通过；`python_smoke.py` 整局 12 关**通关胜、剩 9 生命**，技能与防御路径覆盖；新增 `roguelike_smoke.py` **464 项断言**（关卡曲线、5 阶武器递增、3 合 1 与 3★ 上限、失败重试、3 个种子整局模拟）全过。
-- API：`e2e_http.py` 通过；新增 `roguelike_e2e_http.py` 真实打通前 4 关，验证奖励序列 `(2,1)/(4,2)`、奖励期开战被阻断、选武器增益进入快照。
-- WebSocket：初始快照、单客户端广播、双客户端同房间广播均通过。
-- 前端：`node --check` 通过；DOM 桩首屏渲染 64 格 + 战斗单位；`cmd_drag_smoke.js`、`click_attack_smoke.js` 回归通过；新增 `roguelike_frontend_smoke.js`（奖励三卡、5 阶阶梯、x/3 升星进度、选武器提交）通过；Chrome 无头截图确认奖励浮层与备战界面（`.workbuddy/tmp/rogue-reward.png`、`rogue-prep.png`），无 JS console 报错。
+- 服务端：`.venv` 已装依赖；`py_compile` 通过；`python_smoke.py` 整局 12 关**通关胜、剩 9 生命**，技能与防御路径覆盖；`roguelike_smoke.py` **464 项断言**（关卡曲线、5 阶武器递增、3 合 1 与 3★ 上限、失败重试、3 个种子整局模拟）全过；新增 `auto_smoke.py` **3907 项断言**（开关时机、托管期间手动操作被拒、中途接管、AI 确定性、3 个种子整局托管，其中 20261216 通关）全过。
+- API：`e2e_http.py` 通过；`roguelike_e2e_http.py` 真实打通前 4 关，验证奖励序列 `(2,1)/(4,2)`、奖励期开战被阻断、选武器增益进入快照；新增 `auto_e2e_http.py`：后台托管 **67 次逐步广播**打完一场并自动关闭、托管期间手动指令被拒、中途取消后手动结束回合生效、`/api/autostep` 单步可用。
+- WebSocket：初始快照、单客户端广播、双客户端同房间广播均通过；托管每步 `auto:step` 事件广播在 E2E 中逐条校验。
+- 前端：`node --check` 通过；DOM 桩首屏渲染 64 格 + 战斗单位；`cmd_drag_smoke.js`、`click_attack_smoke.js` 回归通过；`roguelike_frontend_smoke.js`、新增 `auto_frontend_smoke.js`（托管按钮状态切换、AI 角标、托管期间点击/拖动锁定、接管后交互恢复）通过；Chrome 无头截图确认奖励浮层、备战界面与托管中界面（`.workbuddy/tmp/rogue-reward.png`、`rogue-prep.png`、`auto-battle.png`、`auto-running.png`），无 JS console 报错。
 - 3D（v0.2）：9 个 GLB 经 `trimesh` 重载合法；`glb_v2_check.py` 225 项结构断言（三角数上限、双 PBR 贴图 PNG 解码、skin/IBM/蒙皮属性、骨骼动画通道、无背景节点）全过；真实 `GLTFLoader` 162 项解析断言全过（`SkinnedMesh`、3 骨骼、双贴图材质、idle 骨骼求值、`SkeletonUtils` 克隆体独立骨架与动画）；Chrome 无头实测模型正确落位、卡通配色与轮廓可辨、无 console 报错；WebGL 降级路径已在无 GPU 环境验证。
 - 验证脚本在 `.workbuddy/tmp/`（含 `glb_v2_check.py`、`scene3d_test/glb_parse.mjs`）；后者运行前需把 `web/vendor/` 下 4 个 Three.js 文件复制到 `scene3d_test/` 并将其中 `from 'three'` 改为 `from './three.module.js'`（Node 无 importmap）。
 - **尚未做真机浏览器人工试玩**：3D 手感、动画节奏与布局需实际点一遍确认。
@@ -234,10 +237,11 @@ zizouqi/
 
 - 主运行产物是 `server/` + `web/`，不引入前端框架、npm、账号系统。
 - 所有数值集中在 `server/game.py` 的 `CONFIG`（关卡/武器/经济分节）；每局随机种子，传 `seed` 可复现；服务端权威状态 + 客户端纯渲染。
-- 每轮改动后跑 `node --check` / `py_compile` + 整局模拟 + 肉鸽断言 + E2E；浏览器界面须人工试玩。
+- 每轮改动后跑 `node --check` / `py_compile` + 整局模拟 + 肉鸽/托管断言 + HTTP/WS E2E + 前端 DOM 桩；浏览器界面须人工试玩。托管节奏只改 `CONFIG.auto.delay`，AI 策略集中在 `ai_target()` / `ai_move()` / `ai_skill_decision()` / `ai_act()`。
 
 ## 版本
 
+- **v0.3.1**：战斗托管。新增「托管 · AI 接管」按钮与服务端权威自动 AI（集火 / 寻路靠近 / 技能 / 防御 / 回合切换），按 0.3 秒/步广播推进，随时可手动接管，战斗结束自动关闭；`/api/auto`、`/api/autostep` 与每房间后台驱动任务；托管期间前后端双重锁定手动操作。
 - **v0.3.0**：单机肉鸽挑战关卡。12 关连续挑战；3 个同名同星升星、上限 3★（×1.8 / ×3.24）；每过 2 关三选一武器共 5 阶依次递增；敌方等级/星级/数量/谱系/首领按关成长；失败扣 1 生命重试本关、通关 12 关获胜；每局随机种子、商店定向刷新与 x/3 升星进度；奖励浮层、5 阶武器阶梯与关卡 HUD；`/api/pickweapon` 与 `reward` 阶段。
 - **v0.2.0**：建模策略升级。9 个 GLB 重做为 low poly 卡通硬边（76–148 三角）、PBR 基础色 + 粗糙度双贴图、三骨骼蒙皮与骨骼驱动 idle/attack 动画，GLB 无任何背景节点；渲染层接入 `SkeletonUtils` 独立骨架克隆与逐实例材质；明快化调色、降低底座环视觉权重。
 - **v0.1.0**：棋子 3D 化。新增 9 个程序化 GLB 低模（顶点色 + 基础贴图 + idle/attack 动画），Three.js 渲染层叠加到棋盘，DOM 交互保持不变，WebGL 不可用时自动降级。
