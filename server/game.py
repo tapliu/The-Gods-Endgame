@@ -1,0 +1,850 @@
+"""《诸神残局》服务端权威游戏核心。
+
+所有规则与状态都在服务端，客户端只提交操作、接收状态快照。
+房间（GameManager）与玩家标识已预留，便于后续 WebSocket 多人对战。
+"""
+from __future__ import annotations
+
+import copy
+import random
+from typing import Any, Dict, List, Optional
+
+# ---------------------------------------------------------------- CONFIG
+CONFIG: Dict[str, Any] = {
+    "seed": 20261216,
+    "boardCols": 8,
+    "boardRows": 8,
+    "deployCols": 4,
+    "maxDeploy": 8,
+    "moveRange": 2,
+    "maxRounds": 18,
+    "damageMult": 1.0,  # 伤害总系数：默认 1.0 保持 v2 数值；调战斗节奏只改这里
+    "lifeStart": 20,
+    "waveCount": 8,
+    "econ": {"startGold": 6, "perWave": 2, "unitCost": 2, "rerollCost": 1},
+    "faith": {"prayHp": 0.08, "desAtk": 0.18, "corruptionLimit": 3, "backlashHp": -0.20},
+    "lines": {
+        "elder": {"name": "旧神 · 血誓", "short": "旧神"},
+        "covenant": {"name": "新神 · 律法", "short": "新神"},
+        "abyss": {"name": "深渊 · 契约", "short": "深渊"},
+    },
+    "synergy": {
+        "elder": [{"n": 2, "hp": 0.08}, {"n": 4, "hp": 0.18, "healOnHit": 4}],
+        "covenant": [{"n": 2, "atk": 0.08}, {"n": 4, "atk": 0.18, "openShield": 12}],
+        "abyss": [{"n": 2, "aps": 0.10}, {"n": 4, "aps": 0.22, "killAps": 0.15}],
+    },
+    "units": [
+        {"key": "warden", "name": "灰烬守望", "en": "Ashen Warden", "line": "elder", "role": "守卫", "hp": 120, "atk": 10, "aps": 0.8, "range": 1,
+         "skill": {"type": "shield", "every": 4, "v": 12}},
+        {"key": "rime", "name": "霜裔遗民", "en": "Rimeborn", "line": "elder", "role": "控场", "hp": 105, "atk": 9, "aps": 0.7, "range": 1,
+         "skill": {"type": "slow", "every": 3, "v": 0.15, "dur": 2}},
+        {"key": "sapsayer", "name": "树语者", "en": "Sapsayer", "line": "elder", "role": "治疗", "hp": 80, "atk": 8, "aps": 0.9, "range": 3,
+         "skill": {"type": "heal", "every": 3, "v": 14}},
+        {"key": "candle", "name": "圣烛骑士", "en": "Candle Knight", "line": "covenant", "role": "前排", "hp": 100, "atk": 12, "aps": 0.9, "range": 1,
+         "skill": {"type": "splash", "every": 4, "v": 8}},
+        {"key": "priest", "name": "赎罪司铎", "en": "Shriven Priest", "line": "covenant", "role": "治疗", "hp": 75, "atk": 8, "aps": 1.0, "range": 3,
+         "skill": {"type": "shieldAlly", "every": 3, "v": 10}},
+        {"key": "herald", "name": "钟塔宣谕官", "en": "Bell Herald", "line": "covenant", "role": "增益", "hp": 85, "atk": 11, "aps": 1.1, "range": 2,
+         "skill": {"type": "aura", "every": 0, "v": 0.10, "dur": 3}},
+        {"key": "broker", "name": "狱契掮客", "en": "Pact Broker", "line": "abyss", "role": "功能", "hp": 70, "atk": 10, "aps": 1.0, "range": 2,
+         "skill": {"type": "maxhp", "every": 4, "v": 0.06}},
+        {"key": "devourer", "name": "七印噬者", "en": "Seal Devourer", "line": "abyss", "role": "爆发", "hp": 65, "atk": 16, "aps": 1.2, "range": 1,
+         "skill": {"type": "double", "every": 3, "v": 1}},
+        {"key": "faceless", "name": "无面侍者", "en": "Faceless Acolyte", "line": "abyss", "role": "刺客", "hp": 60, "atk": 14, "aps": 1.3, "range": 2,
+         "skill": {"type": "assassin", "every": 0, "v": 0}},
+    ],
+    "waves": [
+        {"lines": ["elder"], "count": 2, "power": 1.00, "star": 1, "cohesion": 1.00},
+        {"lines": ["elder"], "count": 3, "power": 1.05, "star": 1, "cohesion": 1.00},
+        {"lines": ["covenant"], "count": 3, "power": 1.10, "star": 1, "cohesion": 1.08},
+        {"lines": ["covenant"], "count": 4, "power": 1.05, "star": 1, "cohesion": 1.10},
+        {"lines": ["abyss"], "count": 4, "power": 1.00, "star": 2, "cohesion": 1.10},
+        {"lines": ["abyss"], "count": 5, "power": 1.05, "star": 2, "cohesion": 1.12},
+        {"lines": ["elder", "covenant", "abyss"], "count": 6, "power": 1.05, "star": 2, "cohesion": 1.12},
+        {"lines": ["elder", "covenant", "abyss"], "count": 7, "power": 1.20, "star": 2, "cohesion": 1.15},
+    ],
+    "enemySpots": [
+        {"x": 4, "y": 1}, {"x": 4, "y": 4}, {"x": 4, "y": 6}, {"x": 5, "y": 2},
+        {"x": 5, "y": 5}, {"x": 4, "y": 3}, {"x": 6, "y": 1}, {"x": 6, "y": 5},
+        {"x": 5, "y": 0}, {"x": 5, "y": 7}, {"x": 6, "y": 3}, {"x": 6, "y": 6},
+        {"x": 7, "y": 2}, {"x": 7, "y": 4}, {"x": 7, "y": 0}, {"x": 7, "y": 7},
+    ],
+}
+UNIT_MAP = {u["key"]: u for u in CONFIG["units"]}
+STAR_MULT = [1, 1.6, 2.56]
+DIRS = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+
+SKILL_INFO = {
+    "shield": "护盾：自身获得 12 护盾",
+    "slow": "冰缚：目标攻速 -15%（2 回合），造成半数攻击伤害",
+    "heal": "祷告：治疗最低血友方 14",
+    "splash": "烛焰：目标及相邻敌人各受 8 伤害",
+    "shieldAlly": "圣礼：最低血友方获得 10 护盾",
+    "aura": "宣谕：全队攻速 +10%（3 回合）",
+    "maxhp": "契印：目标受到其最大生命 6% 的伤害",
+    "double": "连击：对目标连续攻击两次",
+    "assassin": "突袭：本回合攻击次数 +1，并解除移动锁定",
+}
+SELF_SKILLS = {"shield", "heal", "shieldAlly", "aura", "assassin"}
+
+
+# ---------------------------------------------------------------- helpers
+def idx(x: int, y: int) -> int:
+    return y * CONFIG["boardCols"] + x
+
+
+def in_board(x: int, y: int) -> bool:
+    return 0 <= x < CONFIG["boardCols"] and 0 <= y < CONFIG["boardRows"]
+
+
+def md(a: Dict[str, Any], b: Dict[str, Any]) -> int:
+    return abs(a["x"] - b["x"]) + abs(a["y"] - b["y"])
+
+
+def fmt(x: int, y: int) -> str:
+    return "({},{})".format(x + 1, y + 1)
+
+
+def hit(f: Dict[str, Any]) -> float:
+    """单次攻击伤害，集中在 CONFIG 调节节奏。"""
+    return f["atk"] * CONFIG["damageMult"]
+
+
+# ---------------------------------------------------------------- engine
+class Game:
+    """单房间内的单人战役状态；多人对战时可在此扩展 players / turnOwner。"""
+
+    def __init__(self, room_id: str = "solo", seed: Optional[int] = None):
+        self.room_id = room_id
+        self.seed = seed if seed is not None else CONFIG["seed"]
+        self.players: Dict[str, str] = {"host": "我方"}
+        self.uid_seq = 1
+        self.fid_seq = 1
+        self.reset()
+
+    def reset(self) -> None:
+        self.rng = random.Random(self.seed)
+        self.uid_seq = 1
+        self.fid_seq = 1
+        self.state: Dict[str, Any] = {
+            "wave": 1,
+            "gold": CONFIG["econ"]["startGold"],
+            "life": CONFIG["lifeStart"],
+            "phase": "prep",
+            "roster": [],
+            "board": [None] * (CONFIG["boardCols"] * CONFIG["boardRows"]),
+            "shop": [],
+            "corruption": 0,
+            "choice": None,
+            "unlockedAbyss": False,
+            "pendingBacklash": False,
+            "result": None,
+            "logs": [],
+            "sel": None,
+        }
+        self.battle: Optional[Dict[str, Any]] = None
+        self.log("第 1 波备战：从商店买棋子，拖到棋盘左侧 4 列布阵，然后开始战斗。")
+        self.roll_shop()
+
+    # ---------------------------------------------------------- log / rng
+    def log(self, msg: str) -> None:
+        self.state["logs"].append(msg)
+        if len(self.state["logs"]) > 60:
+            self.state["logs"].pop(0)
+
+    def rand_int(self, n: int) -> int:
+        return self.rng.randrange(n)
+
+    # ------------------------------------------------------ shop / roster
+    def pool(self) -> List[Dict[str, Any]]:
+        return [u for u in CONFIG["units"] if self.state["unlockedAbyss"] or u["line"] != "abyss"]
+
+    def roll_shop(self) -> None:
+        p = self.pool()
+        self.state["shop"] = [p[self.rand_int(len(p))]["key"] for _ in range(3)]
+
+    def reroll(self) -> None:
+        s = self.state
+        if s["phase"] != "prep" or s["gold"] < CONFIG["econ"]["rerollCost"]:
+            return
+        s["gold"] -= CONFIG["econ"]["rerollCost"]
+        self.roll_shop()
+
+    def buy(self, i: int) -> bool:
+        s = self.state
+        if s["phase"] != "prep" or i < 0 or i >= len(s["shop"]):
+            return False
+        key = s["shop"][i]
+        if not key or s["gold"] < CONFIG["econ"]["unitCost"]:
+            return False
+        s["gold"] -= CONFIG["econ"]["unitCost"]
+        s["roster"].append({"uid": self.uid_seq, "key": key, "star": 1})
+        self.uid_seq += 1
+        s["shop"][i] = None
+        self.merge_all()
+        self.log("购入 " + UNIT_MAP[key]["name"] + "。")
+        return True
+
+    def merge_all(self) -> None:
+        s = self.state
+        changed = True
+        while changed:
+            changed = False
+            groups: Dict[str, List[Dict[str, Any]]] = {}
+            for r in s["roster"]:
+                groups.setdefault(r["key"] + "#" + str(r["star"]), []).append(r)
+            for g in groups.values():
+                if len(g) >= 3 and g[0]["star"] < 3:
+                    ids = [r["uid"] for r in g[:3]]
+                    placed = next((p for p, u in enumerate(s["board"]) if u in ids), -1)
+                    s["roster"] = [r for r in s["roster"] if r["uid"] not in ids]
+                    s["board"] = [None if u in ids else u for u in s["board"]]
+                    nr = {"uid": self.uid_seq, "key": g[0]["key"], "star": g[0]["star"] + 1}
+                    self.uid_seq += 1
+                    s["roster"].append(nr)
+                    if placed >= 0:
+                        s["board"][placed] = nr["uid"]
+                    self.log("封神：" + UNIT_MAP[nr["key"]]["name"] + " 升至 " + str(nr["star"]) + "★")
+                    changed = True
+                    break
+
+    def unit_by_uid(self, uid: int) -> Optional[Dict[str, Any]]:
+        return next((r for r in self.state["roster"] if r["uid"] == uid), None)
+
+    def on_board(self) -> List[int]:
+        return [u for u in self.state["board"] if u is not None]
+
+    def place(self, uid: int, x: int, y: int) -> bool:
+        s = self.state
+        if s["phase"] != "prep" or not self.unit_by_uid(uid) or not in_board(x, y):
+            return False
+        if x >= CONFIG["deployCols"]:
+            self.log("备战只能布阵在左侧 4 列。")
+            return False
+        to, old = idx(x, y), None
+        if uid in s["board"]:
+            old = s["board"].index(uid)
+        other = s["board"][to]
+        if to == old:
+            return True
+        if old is None and len(self.on_board()) >= CONFIG["maxDeploy"] and other is None:
+            self.log("上阵上限 " + str(CONFIG["maxDeploy"]) + " 个，先撤回一个棋子。")
+            return False
+        if old is not None:
+            s["board"][old] = other
+        s["board"][to] = uid
+        s["sel"] = uid
+        self.log("布阵：" + UNIT_MAP[self.unit_by_uid(uid)["key"]]["name"] + " → " + fmt(x, y))
+        return True
+
+    def auto_place(self) -> None:
+        s = self.state
+        for r in list(s["roster"]):
+            if r["uid"] in s["board"]:
+                continue
+            done = False
+            for c in range(CONFIG["deployCols"] - 1, -1, -1):
+                for y in range(CONFIG["boardRows"]):
+                    if s["board"][idx(c, y)] is None:
+                        self.place(r["uid"], c, y)
+                        done = True
+                        break
+                if done:
+                    break
+
+    def unplace(self, uid: int) -> bool:
+        s = self.state
+        if s["phase"] != "prep":
+            return False
+        p = next((i for i, u in enumerate(s["board"]) if u == uid), -1)
+        if p < 0:
+            return False
+        s["board"][p] = None
+        if s["sel"] == uid:
+            s["sel"] = None
+        self.log("撤回：" + UNIT_MAP[self.unit_by_uid(uid)["key"]]["name"])
+        return True
+
+    def choose_faith(self, choice: Optional[str]) -> None:
+        if self.state["phase"] == "prep" and choice in (None, "pray", "des"):
+            self.state["choice"] = choice
+
+    # ------------------------------------------------------------ synergy
+    def synergy(self) -> Dict[str, Any]:
+        counts = {"elder": 0, "covenant": 0, "abyss": 0}
+        for uid in self.on_board():
+            r = self.unit_by_uid(uid)
+            if r:
+                counts[UNIT_MAP[r["key"]]["line"]] += 1
+        mods = {"hp": 1.0, "atk": 1.0, "aps": 1.0, "openShield": 0, "healOnHit": 0, "killAps": 0}
+        active = []
+        for line, tiers in CONFIG["synergy"].items():
+            tier = next((t for t in tiers if counts[line] >= t["n"]), None)
+            if not tier:
+                continue
+            active.append({"line": line, "n": tier["n"], "count": counts[line]})
+            for k in ("hp", "atk", "aps"):
+                if k in tier:
+                    mods[k] *= 1 + tier[k]
+            for k in ("openShield", "healOnHit", "killAps"):
+                if k in tier:
+                    mods[k] += tier[k]
+        return {"counts": counts, "mods": mods, "active": active}
+
+    # ------------------------------------------------------------ battle
+    def make_fighter(self, u: Dict[str, Any], star: int, side: str, x: int, y: int, mult: float, uid: Optional[int] = None) -> Dict[str, Any]:
+        fid = self.fid_seq
+        self.fid_seq += 1
+        return {
+            "id": ("m" if side == "mine" else "e") + str(fid), "uid": uid,
+            "key": u["key"], "name": u["name"], "line": u["line"], "role": u["role"],
+            "side": side, "star": star, "x": x, "y": y,
+            "maxHp": u["hp"] * mult, "hp": u["hp"] * mult, "atk": u["atk"] * mult,
+            "aps": u["aps"], "range": u["range"], "skill": u["skill"],
+            "shield": 0, "hits": 0, "charge": 0.0, "attacks": 0, "moved": False,
+            "slowRounds": 0, "auraRounds": 0, "skillCd": 0, "defending": False,
+            "bonusAttack": 0,
+        }
+
+    def build_fighters(self) -> Dict[str, Any]:
+        s, syn = self.state, self.synergy()
+        m = syn["mods"]
+        fs: List[Dict[str, Any]] = []
+        for i, uid in enumerate(s["board"]):
+            r = self.unit_by_uid(uid)
+            if not r:
+                continue
+            u = UNIT_MAP[r["key"]]
+            fs.append(self.make_fighter(u, r["star"], "mine", i % CONFIG["boardCols"],
+                                        i // CONFIG["boardCols"], STAR_MULT[r["star"] - 1], r["uid"]))
+        w = CONFIG["waves"][min(s["wave"], CONFIG["waveCount"]) - 1]
+        pool = [u for u in CONFIG["units"] if u["line"] in w["lines"]]
+        for i in range(w["count"]):
+            u = pool[self.rand_int(len(pool))]
+            spot = CONFIG["enemySpots"][i % len(CONFIG["enemySpots"])]
+            fs.append(self.make_fighter(u, w["star"], "enemy", spot["x"], spot["y"],
+                                        w["power"] * STAR_MULT[w["star"] - 1] * w["cohesion"]))
+        for f in fs:
+            if f["side"] == "mine":
+                f["maxHp"] *= m["hp"]
+                f["hp"] = f["maxHp"]
+                f["atk"] *= m["atk"]
+                f["aps"] *= m["aps"]
+                f["shield"] = m["openShield"]
+                if s["choice"] == "pray":
+                    f["maxHp"] *= 1 + CONFIG["faith"]["prayHp"]
+                    f["hp"] = f["maxHp"]
+                if s["choice"] == "des":
+                    f["atk"] *= 1 + CONFIG["faith"]["desAtk"]
+                if s["pendingBacklash"]:
+                    f["maxHp"] *= 1 + CONFIG["faith"]["backlashHp"]
+                    f["hp"] = f["maxHp"]
+        if any(f["side"] == "mine" and f["key"] == "herald" for f in fs):
+            for f in fs:
+                if f["side"] == "mine":
+                    f["auraRounds"] = 3
+        return {"fs": fs, "syn": syn}
+
+    def start_battle(self) -> bool:
+        s = self.state
+        if s["phase"] != "prep" or not self.on_board():
+            return False
+        s["phase"] = "battle"
+        s["sel"] = None
+        self.battle = self.build_fighters()
+        self.battle.update({"round": 1, "side": "player", "over": False, "enemyQueue": []})
+        syn = self.battle["syn"]
+        self.log("第 " + str(s["wave"]) + " 波开战｜我方 " + str(len(self.alive("mine"))) + " 对敌方 " +
+                 str(len(self.alive("enemy"))) + "｜羁绊 " +
+                 ("、".join(CONFIG["lines"][a["line"]]["short"] + str(a["n"]) for a in syn["active"]) or "无") +
+                 "｜" + ("亵渎" if s["choice"] == "des" else "祈祷" if s["choice"] == "pray" else "无信仰加成") +
+                 ("｜深渊反噬生效" if s["pendingBacklash"] else ""))
+        s["pendingBacklash"] = False
+        self.begin_player_turn()
+        return True
+
+    def alive(self, side: str) -> List[Dict[str, Any]]:
+        if not self.battle:
+            return []
+        return [f for f in self.battle["fs"] if f["hp"] > 0 and f["side"] == side]
+
+    def fighter_by_id(self, fid: Optional[str]) -> Optional[Dict[str, Any]]:
+        if not self.battle or not fid:
+            return None
+        return next((f for f in self.battle["fs"] if f["id"] == fid), None)
+
+    def at(self, x: int, y: int) -> Optional[Dict[str, Any]]:
+        if not self.battle:
+            return None
+        return next((f for f in self.battle["fs"] if f["hp"] > 0 and f["x"] == x and f["y"] == y), None)
+
+    def reachable(self, f: Dict[str, Any], steps: int) -> Dict[str, Dict[str, Any]]:
+        occ = {str(g["x"]) + "," + str(g["y"]) for g in self.battle["fs"] if g["hp"] > 0 and g["id"] != f["id"]}
+        seen = {str(f["x"]) + "," + str(f["y"])}
+        q = [(f["x"], f["y"], 0)]
+        res: Dict[str, Dict[str, Any]] = {}
+        while q:
+            x, y, d = q.pop(0)
+            if d >= steps:
+                continue
+            for dx, dy in DIRS:
+                nx, ny = x + dx, y + dy
+                k = str(nx) + "," + str(ny)
+                if not in_board(nx, ny) or k in seen or k in occ:
+                    continue
+                seen.add(k)
+                res[k] = {"x": nx, "y": ny, "d": d + 1}
+                q.append((nx, ny, d + 1))
+        return res
+
+    def charge_up(self, side: str) -> None:
+        for f in self.alive(side):
+            aps = f["aps"] * (1.10 if f["auraRounds"] > 0 else 1) * (0.85 if f["slowRounds"] > 0 else 1)
+            f["charge"] = min(1.5, f["charge"] + aps)
+            f["attacks"] = min(2, int(f["charge"] + 0.35)) + f["bonusAttack"]
+            f["bonusAttack"] = 0
+            f["charge"] = max(0.0, f["charge"] - min(2, f["attacks"]))
+            f["moved"] = False
+            f["defending"] = False
+            if f["slowRounds"] > 0:
+                f["slowRounds"] -= 1
+            if f["auraRounds"] > 0:
+                f["auraRounds"] -= 1
+            if f["skillCd"] > 0:
+                f["skillCd"] -= 1
+
+    def begin_player_turn(self) -> None:
+        b = self.battle
+        if not b or b["over"]:
+            return
+        b["side"] = "player"
+        self.state["sel"] = None
+        self.charge_up("mine")
+        self.log("— 第 " + str(b["round"]) + " 回合 · 我方行动 —")
+        self.check_battle_end()
+
+    def damage(self, t: Dict[str, Any], v: float) -> None:
+        if t["shield"] > 0:
+            ab = min(t["shield"], v)
+            t["shield"] -= ab
+            v -= ab
+        t["hp"] -= v
+
+    def heal_lowest(self, side: str, v: float) -> None:
+        lst = sorted(self.alive(side), key=lambda f: f["hp"] / f["maxHp"])
+        if lst:
+            lst[0]["hp"] = min(lst[0]["maxHp"], lst[0]["hp"] + v)
+
+    def passive_skill(self, f: Dict[str, Any], target: Optional[Dict[str, Any]]) -> None:
+        s = f["skill"]
+        if not s:
+            return
+        t = s["type"]
+        if t == "shield":
+            f["shield"] += s["v"]
+            self.log("  被动：" + f["name"] + " 获得 " + str(s["v"]) + " 护盾")
+        elif t == "shieldAlly":
+            weak = sorted(self.alive(f["side"]), key=lambda x: x["hp"] / x["maxHp"])
+            if weak:
+                weak[0]["shield"] += s["v"]
+            self.log("  被动：友方获得 " + str(s["v"]) + " 护盾")
+        elif t == "heal":
+            self.heal_lowest(f["side"], s["v"])
+            self.log("  被动：治疗最低血友方 " + str(s["v"]))
+        elif t == "slow" and target:
+            target["slowRounds"] = max(target["slowRounds"], s["dur"])
+            self.log("  被动：" + target["name"] + " 攻速下降")
+        elif t == "splash":
+            for e in self.alive("enemy" if f["side"] == "mine" else "mine"):
+                if md(f, e) <= 1:
+                    self.damage(e, s["v"] * CONFIG["damageMult"])
+            self.log("  被动：相邻溅射 " + str(s["v"]))
+        elif t == "maxhp" and target:
+            self.damage(target, target["maxHp"] * s["v"])
+            self.log("  被动：追加最大生命伤害")
+        elif t == "double" and target:
+            self.damage(target, hit(f))
+            self.log("  被动：连击一次")
+        # aura / assassin 为常驻效果，不在此触发
+
+    def do_attack(self, f: Dict[str, Any], t: Dict[str, Any]) -> bool:
+        b = self.battle
+        if not b or f["hp"] <= 0 or t["hp"] <= 0 or f["attacks"] <= 0 or md(f, t) > f["range"]:
+            return False
+        self.damage(t, hit(f))
+        f["attacks"] -= 1
+        f["hits"] += 1
+        f["moved"] = True  # 攻击后锁定移动
+        tag = "R" + str(b["round"]) + "·" + ("我方" if f["side"] == "mine" else "敌方")
+        self.log("[" + tag + "] " + f["name"] + " → " + t["name"] + " " + str(round(hit(f))) + " 伤害" +
+                 ("（余 " + str(max(0, round(t["hp"]))) + "）" if t["hp"] > 0 else "（击杀）"))
+        mods = b["syn"]["mods"]
+        if mods["healOnHit"] and f["side"] == "mine" and f["line"] == "elder":
+            f["hp"] = min(f["maxHp"], f["hp"] + mods["healOnHit"])
+        if mods["killAps"] and t["hp"] <= 0 and f["side"] == "mine":
+            f["aps"] += mods["killAps"]
+            self.log("  羁绊：" + f["name"] + " 击杀后攻速提升")
+        s = f["skill"]
+        if s and s.get("every", 0) > 0 and f["hits"] % s["every"] == 0:
+            self.passive_skill(f, t)
+        self.check_battle_end()
+        return True
+
+    # -------------------------------------------------- 玩家行动（含小窗）
+    def select(self, fid: Optional[str]) -> bool:
+        """点击棋子：设置选中并计算可移动格 / 可攻击目标。"""
+        if self.state["phase"] != "prep" and self.state["phase"] != "battle":
+            return False
+        if self.state["phase"] == "prep":
+            uid = int(fid[1:]) if fid and fid.startswith("p") else None
+            if uid is not None and uid in self.on_board():
+                self.state["sel"] = uid
+                return True
+            self.state["sel"] = None
+            return False
+        if not self.can_player_act():
+            return False
+        f = self.fighter_by_id(fid)
+        if not f or f["side"] != "mine" or f["hp"] <= 0:
+            self.state["sel"] = None
+            return False
+        self.state["sel"] = f["id"]
+        return True
+
+    def can_player_act(self) -> bool:
+        return (self.state["phase"] == "battle" and self.battle is not None
+                and not self.battle["over"] and self.battle["side"] == "player")
+
+    def actions_left(self) -> int:
+        return sum(1 for f in self.alive("mine") if not f["moved"] or f["attacks"] > 0)
+
+    def action_options(self, f: Dict[str, Any]) -> List[Dict[str, Any]]:
+        s = f["skill"]
+        targeted = bool(s and s["type"] not in SELF_SKILLS)
+        skill_ready = bool(s and f["skillCd"] <= 0 and f["attacks"] > 0)
+        return [
+            {"id": "move", "label": "移动", "enabled": not f["moved"],
+             "hint": "移动力 " + str(CONFIG["moveRange"]) + " 格，不可穿过棋子"},
+            {"id": "attack", "label": "攻击", "enabled": f["attacks"] > 0,
+             "hint": "剩余攻击 " + str(f["attacks"]) + " 次，射程 " + str(f["range"]) + " 格"},
+            {"id": "defend", "label": "防御", "enabled": not f["moved"] and f["attacks"] > 0,
+             "hint": "获得 8 护盾，结束本回合行动"},
+            {"id": "skill", "label": "技能", "enabled": skill_ready,
+             "targeted": targeted,
+             "hint": (SKILL_INFO.get(s["type"], "无技能") + ("｜冷却 " + str(f["skillCd"]) + " 回合" if f["skillCd"] > 0 else "") if s else "无技能")},
+            {"id": "cancel", "label": "取消", "enabled": True, "hint": "取消选择"},
+        ]
+
+    def act(self, fid: str, action: str, x: Optional[int] = None, y: Optional[int] = None,
+            target_id: Optional[str] = None) -> bool:
+        """前端小窗提交的动作。targeted 技能先由前端选目标再提交 target_id。"""
+        if not self.can_player_act():
+            return False
+        f = self.fighter_by_id(fid)
+        if not f or f["side"] != "mine" or f["hp"] <= 0:
+            return False
+        if action == "cancel":
+            self.state["sel"] = None
+            return True
+        if action == "move":
+            if f["moved"] or x is None or y is None:
+                return False
+            if str(x) + "," + str(y) not in self.reachable(f, CONFIG["moveRange"]):
+                self.log("无法到达 " + fmt(x, y) + "：移动力 " + str(CONFIG["moveRange"]) + "，且不能穿过棋子。")
+                return False
+            f["x"], f["y"], f["moved"] = x, y, True
+            self.log("[R" + str(self.battle["round"]) + "·我方] " + f["name"] + " 移动至 " + fmt(x, y))
+            self.check_battle_end()
+            return True
+        if action == "attack":
+            t = self.fighter_by_id(target_id)
+            if not t or t["side"] != "enemy" or t["hp"] <= 0:
+                return False
+            if f["attacks"] <= 0:
+                self.log(f["name"] + " 本回合攻击次数已用完。")
+                return False
+            if md(f, t) > f["range"]:
+                self.log("超出射程：" + f["name"] + " 射程 " + str(f["range"]) + " 格。")
+                return False
+            return self.do_attack(f, t)
+        if action == "defend":
+            if f["moved"] or f["attacks"] <= 0:
+                return False
+            f["shield"] += 8
+            f["moved"] = True
+            f["attacks"] = 0
+            f["defending"] = True
+            self.log("[R" + str(self.battle["round"]) + "·我方] " + f["name"] + " 防御姿态，获得 8 护盾")
+            self.check_battle_end()
+            return True
+        if action == "skill":
+            return self.use_skill(f, target_id)
+        return False
+
+    def use_skill(self, f: Dict[str, Any], target_id: Optional[str]) -> bool:
+        s = f["skill"]
+        if not s or f["skillCd"] > 0 or f["attacks"] <= 0:
+            return False
+        t = self.fighter_by_id(target_id) if target_id else None
+        typ = s["type"]
+        if typ not in SELF_SKILLS and (not t or t["side"] == f["side"] or md(f, t) > f["range"]):
+            self.log("技能目标无效或超出射程。")
+            return False
+        if typ == "shield":
+            f["shield"] += s["v"]
+        elif typ == "heal":
+            self.heal_lowest("mine", s["v"])
+        elif typ == "shieldAlly":
+            weak = sorted(self.alive("mine"), key=lambda x: x["hp"] / x["maxHp"])
+            if weak:
+                weak[0]["shield"] += s["v"]
+        elif typ == "aura":
+            for a in self.alive("mine"):
+                a["auraRounds"] = max(a["auraRounds"], s["dur"])
+        elif typ == "assassin":
+            f["bonusAttack"] = 1
+            f["moved"] = False  # 突袭解除本回合移动锁定
+        elif typ == "slow":
+            t["slowRounds"] = max(t["slowRounds"], s["dur"])
+            self.damage(t, hit(f) * 0.5)
+        elif typ == "splash":
+            for e in self.alive("enemy"):
+                if md(t, e) <= 1:
+                    self.damage(e, s["v"] * CONFIG["damageMult"])
+        elif typ == "maxhp":
+            self.damage(t, t["maxHp"] * s["v"])
+        elif typ == "double":
+            self.damage(t, hit(f))
+            self.damage(t, hit(f))
+        f["skillCd"] = 3
+        f["attacks"] -= 1
+        f["moved"] = True
+        self.log("[R" + str(self.battle["round"]) + "·我方] " + f["name"] + " 施放技能「" +
+                 SKILL_INFO.get(typ, typ) + "」" + (" → " + t["name"] if t else ""))
+        self.check_battle_end()
+        return True
+
+    # -------------------------------------------------------- 敌方回合
+    def pick_target(self, f: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if not self.battle or f["hp"] <= 0:
+            return None
+        foes = [e for e in self.alive("mine" if f["side"] == "enemy" else "enemy") if md(f, e) <= f["range"]]
+        if not foes:
+            return None
+        if f["skill"] and f["skill"]["type"] == "assassin":
+            return min(foes, key=lambda e: e["hp"])
+        return min(foes, key=lambda e: (md(f, e), e["hp"]))
+
+    def enemy_act(self, f: Dict[str, Any]) -> None:
+        foes = self.alive("mine")
+        if not foes:
+            return
+        t = self.pick_target(f)
+        if not t and not f["moved"]:
+            reach = self.reachable(f, CONFIG["moveRange"])
+            cur = min(md(f, e) for e in foes)
+            best, score = None, 1e9
+            for c in reach.values():
+                d = min(abs(c["x"] - e["x"]) + abs(c["y"] - e["y"]) for e in foes)
+                val = d * 10 + c["d"]
+                if val < score:
+                    score, best = val, c
+            if best and score / 10 < cur:
+                f["x"], f["y"], f["moved"] = best["x"], best["y"], True
+                self.log("[R" + str(self.battle["round"]) + "·敌方] " + f["name"] + " 移动至 " + fmt(f["x"], f["y"]))
+            t = self.pick_target(f)
+        guard = 0
+        while t and f["attacks"] > 0 and self.battle and self.state["phase"] == "battle" and guard < 3:
+            self.do_attack(f, t)
+            t = self.pick_target(f)
+            guard += 1
+
+    def end_turn(self) -> bool:
+        if not self.can_player_act():
+            return False
+        b = self.battle
+        b["side"] = "enemy"
+        self.state["sel"] = None
+        self.charge_up("enemy")
+        b["enemyQueue"] = [f["id"] for f in sorted(self.alive("enemy"),
+                                                   key=lambda f: (-f["aps"], f["id"]))]
+        self.log("— 第 " + str(b["round"]) + " 回合 · 敌方行动（按攻速排序）—")
+        return True
+
+    def step_enemy(self) -> bool:
+        """推进一步敌方行动；返回是否还有后续步骤。前端按节奏轮询调用。"""
+        b = self.battle
+        if not b or b["over"] or b["side"] != "enemy":
+            return False
+        if not b["enemyQueue"]:
+            self.finish_enemy_turn()
+            return False
+        f = self.fighter_by_id(b["enemyQueue"].pop(0))
+        if f and f["hp"] > 0:
+            self.enemy_act(f)
+        return not b["over"] and b["side"] == "enemy"
+
+    def resolve_enemy_turn(self) -> None:
+        guard = 0
+        while self.step_enemy() and guard < 200:
+            guard += 1
+
+    def finish_enemy_turn(self) -> None:
+        b = self.battle
+        if not b or b["over"]:
+            return
+        b["round"] += 1
+        if b["round"] > CONFIG["maxRounds"]:
+            self.end_by_timeout()
+            return
+        self.check_battle_end()
+        if not b["over"]:
+            self.begin_player_turn()
+
+    def end_by_timeout(self) -> None:
+        s = lambda side: sum(max(0, f["hp"]) for f in self.alive(side))
+        mine, enemy = s("mine"), s("enemy")
+        self.log("回合耗尽：按剩余生命判定（我方 " + str(round(mine)) + " / 敌方 " + str(round(enemy)) + "）")
+        self.battle["over"] = True
+        self.end_battle(mine >= enemy)
+
+    def check_battle_end(self) -> None:
+        b = self.battle
+        if not b or b["over"] or self.state["phase"] != "battle":
+            return
+        if not self.alive("enemy"):
+            b["over"] = True
+            self.end_battle(True)
+        elif not self.alive("mine"):
+            b["over"] = True
+            self.end_battle(False)
+
+    def end_battle(self, win: bool) -> None:
+        s = self.state
+        survivors = len(self.alive("enemy"))
+        if s["choice"] == "des":
+            s["corruption"] += 1
+            s["unlockedAbyss"] = True
+            if s["corruption"] >= CONFIG["faith"]["corruptionLimit"]:
+                s["corruption"] = 0
+                s["pendingBacklash"] = True
+                self.log("腐化满 3：深渊反噬生效，下一场全队 -20% 生命；深渊棋子已入商店。")
+        elif s["choice"] == "pray":
+            s["corruption"] = max(0, s["corruption"] - 1)
+        s["choice"] = None
+        if win:
+            s["gold"] += CONFIG["econ"]["perWave"]
+            self.log("第 " + str(s["wave"]) + " 波胜利，+" + str(CONFIG["econ"]["perWave"]) + " 金。")
+        else:
+            loss = 1 + survivors
+            s["life"] -= loss
+            self.log("第 " + str(s["wave"]) + " 波失利，生命 -" + str(loss) + "。")
+        s["wave"] += 1
+        if s["life"] <= 0:
+            s["result"], s["phase"] = "lose", "over"
+        elif s["wave"] > CONFIG["waveCount"]:
+            s["result"], s["phase"] = "win", "over"
+        else:
+            s["phase"] = "prep"
+            self.roll_shop()
+        self.battle = None
+        s["sel"] = None
+
+    # ------------------------------------------------------------ snapshot
+    def snapshot(self) -> Dict[str, Any]:
+        s = self.state
+        s2: Dict[str, Any] = {
+            "room": self.room_id,
+            "phase": s["phase"],
+            "wave": s["wave"],
+            "gold": s["gold"],
+            "life": s["life"],
+            "corruption": s["corruption"],
+            "choice": s["choice"],
+            "pendingBacklash": s["pendingBacklash"],
+            "result": s["result"],
+            "logs": s["logs"][-9:],
+            "maxDeploy": CONFIG["maxDeploy"],
+            "constants": {
+                "boardCols": CONFIG["boardCols"], "boardRows": CONFIG["boardRows"],
+                "deployCols": CONFIG["deployCols"], "moveRange": CONFIG["moveRange"],
+                "maxRounds": CONFIG["maxRounds"], "waveCount": CONFIG["waveCount"],
+                "corruptionLimit": CONFIG["faith"]["corruptionLimit"],
+            },
+            "shop": [({"key": k, **UNIT_MAP[k]} if k else None) for k in s["shop"]],
+            "bench": [{"uid": r["uid"], "key": r["key"], "name": UNIT_MAP[r["key"]]["name"], "star": r["star"]}
+                      for r in s["roster"] if r["uid"] not in self.on_board()],
+            "synergy": self.synergy() if s["phase"] == "prep" or not self.battle else self.battle["syn"],
+            "board": [],
+            "selected": None,
+            "actionOptions": [],
+            "legalMoves": [],
+            "legalTargets": [],
+        }
+        # 棋盘上的棋子（备战 / 战斗统一结构）
+        if s["phase"] == "battle" and self.battle:
+            for f in self.battle["fs"]:
+                if f["hp"] <= 0:
+                    continue
+                s2["board"].append(self.fighter_view(f))
+            b = self.battle
+            s2["battle"] = {
+                "round": b["round"], "side": b["side"], "over": b["over"],
+                "mineCount": len(self.alive("mine")), "enemyCount": len(self.alive("enemy")),
+                "actionsLeft": self.actions_left(),
+                "enemyRemaining": len(b["enemyQueue"]),
+            }
+            f = self.fighter_by_id(s["sel"])
+            if f and f["hp"] > 0 and f["side"] == "mine" and b["side"] == "player":
+                s2["selected"] = self.fighter_view(f)
+                s2["actionOptions"] = self.action_options(f)
+                if not f["moved"]:
+                    s2["legalMoves"] = list(self.reachable(f, CONFIG["moveRange"]).values())
+                if f["attacks"] > 0:
+                    s2["legalTargets"] = [self.fighter_view(e) for e in self.alive("enemy") if md(f, e) <= f["range"]]
+        else:
+            for i, uid in enumerate(s["board"]):
+                if uid is None:
+                    continue
+                r = self.unit_by_uid(uid)
+                if not r:
+                    continue
+                u = UNIT_MAP[r["key"]]
+                mult = STAR_MULT[r["star"] - 1]
+                s2["board"].append({
+                    "id": "p" + str(uid), "uid": uid, "key": u["key"], "name": u["name"],
+                    "line": u["line"], "role": u["role"], "star": r["star"],
+                    "x": i % CONFIG["boardCols"], "y": i // CONFIG["boardCols"],
+                    "hp": u["hp"] * mult, "maxHp": u["hp"] * mult, "atk": u["atk"] * mult,
+                    "aps": u["aps"], "range": u["range"], "skill": u["skill"],
+                    "shield": 0, "attacks": 0, "moved": False, "side": "mine", "skillCd": 0,
+                })
+            s2["battle"] = None
+            if s["sel"] in self.on_board():
+                s2["selected"] = next((v for v in s2["board"] if v["uid"] == s["sel"]), None)
+        return s2
+
+    def fighter_view(self, f: Dict[str, Any]) -> Dict[str, Any]:
+        v = dict(f)
+        v["skillText"] = SKILL_INFO.get(f["skill"]["type"], "")
+        return v
+
+
+class GameManager:
+    """房间注册表。当前仅需单人战役；多人联机时按 room_id 分配对局。"""
+
+    def __init__(self) -> None:
+        self.rooms: Dict[str, Game] = {}
+
+    def get(self, room_id: str = "solo") -> Game:
+        if room_id not in self.rooms:
+            self.rooms[room_id] = Game(room_id)
+        return self.rooms[room_id]
+
+    def new_game(self, room_id: str = "solo", seed: Optional[int] = None) -> Game:
+        g = Game(room_id, seed)
+        self.rooms[room_id] = g
+        return g
+
+
+manager = GameManager()

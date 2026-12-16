@@ -1,0 +1,15 @@
+# PyCharm / Python
+.venv/
+.idea/
+__pycache__/
+*.py[cod]
+
+# 编辑器与系统
+.DS_Store
+Thumbs.db
+*.swp
+
+# 临时调试产物
+_check.js
+_c.js
+.workbuddy/tmp/state.json

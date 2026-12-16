@@ -1,0 +1,5 @@
+fastapi==0.168.1
+uvicorn==0.57.0
+websockets==17.4
+# 仅验证脚本使用（.workbuddy/tmp/e2e_ws.py），运行游戏不需要
+websocket-client==1.9.2

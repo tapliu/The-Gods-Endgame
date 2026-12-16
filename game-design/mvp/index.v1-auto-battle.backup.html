@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>诸神残局 · MVP</title>
+<style>
+:root{
+  --bg:#10161c; --panel:#18222b; --panel2:#1e2b35; --line:#2d3d49;
+  --ink:#e9eef0; --muted:#93a6b1; --gold:#d7b46a; --gold-soft:#3a3020;
+  --elder:#8fb98d; --covenant:#e0c884; --abyss:#c988a8;
+  --ok:#7fc59b; --err:#e08b81; --radius:10px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:13px;-webkit-font-smoothing:antialiased}
+button{font:inherit;cursor:pointer}
+.app{max-width:1180px;margin:0 auto;padding:18px 18px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.title{display:flex;align-items:baseline;gap:12px}
+.title h1{margin:0;font-size:22px;font-weight:600;letter-spacing:3px;color:var(--gold)}
+.title span{font-size:11px;color:var(--muted);letter-spacing:1px}
+.stats{display:flex;gap:8px;flex-wrap:wrap}
+.chip{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 11px;min-width:70px}
+.chip .k{font-size:10.5px;color:var(--muted);letter-spacing:.5px}
+.chip .v{font-size:16px;font-weight:600;margin-top:2px;line-height:1.2}
+.chip .v.warn{color:var(--err)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px;margin-top:16px;align-items:start}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin-bottom:14px}
+.panel h2{margin:0 0 10px;font-size:13px;font-weight:600;letter-spacing:1px;color:var(--gold)}
+.hint{color:var(--muted);font-size:11.5px;line-height:1.65;margin:6px 0 0}
+.board{position:relative;width:100%;aspect-ratio:2/1;background:
+  repeating-linear-gradient(to right,transparent 0,transparent calc(12.5% - 1px),var(--line) calc(12.5% - 1px),var(--line) 12.5%),
+  repeating-linear-gradient(to bottom,transparent 0,transparent calc(50% - 1px),var(--line) calc(50% - 1px),var(--line) 50%),
+  linear-gradient(90deg,#16222a 0%,#16222a 50%,#241d24 50%,#241d24 100%);
+  border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.board::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--gold);opacity:.35;pointer-events:none}
+.slot{position:absolute;width:12.5%;height:50%;border:1px dashed transparent;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.slot.mine:hover{border-color:var(--gold);background:rgba(215,180,106,.07)}
+.slot .ph{color:#5b6f7b;font-size:11px;opacity:.55;pointer-events:none}
+.unit{position:absolute;width:12.5%;height:50%;pointer-events:none;transition:left .12s linear,top .12s linear}
+.unit .body{position:absolute;inset:8% 12%;border-radius:8px;border:1.5px solid;background:var(--panel2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;overflow:hidden}
+.unit.elder .body{border-color:var(--elder);color:var(--elder)}
+.unit.covenant .body{border-color:var(--covenant);color:var(--covenant)}
+.unit.abyss .body{border-color:var(--abyss);color:var(--abyss)}
+.unit.enemy .body{filter:brightness(.82)}
+.unit .nm{font-size:11.5px;font-weight:600;white-space:nowrap;text-shadow:0 1px 2px #000}
+.unit .st{font-size:9px;color:var(--muted)}
+.unit .hp{position:absolute;left:12%;right:12%;bottom:3%;height:4px;background:#0c1216;border-radius:2px;overflow:hidden}
+.unit .hp i{display:block;height:100%;background:var(--ok);transition:width .12s}
+.unit.enemy .hp i{background:var(--err)}
+.unit.dead{opacity:0;transition:opacity .25s}
+.log{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);margin-top:12px;padding:10px 12px;min-height:92px;max-height:132px;overflow-y:auto;font-size:11.5px;line-height:1.8;color:var(--muted)}
+.log div:last-child{color:var(--ink)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:9px 12px;font-size:12.5px}
+.btn:hover{border-color:var(--gold)}
+.btn.on{background:var(--gold-soft);border-color:var(--gold);color:var(--gold)}
+.btn.primary{background:var(--gold);border-color:var(--gold);color:#1a1407;font-weight:600;width:100%;padding:11px}
+.btn.primary:disabled{opacity:.45;cursor:not-allowed}
+.btn.sm{padding:6px 9px;font-size:11.5px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:10px}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 7px;text-align:center;cursor:pointer;min-height:76px}
+.card:hover{border-color:var(--gold)}
+.card.empty{opacity:.35;cursor:default}
+.card .cn{font-size:12px;font-weight:600;line-height:1.3}
+.card .cm{font-size:10.5px;color:var(--muted);margin-top:4px}
+.card .cl{font-size:10px;margin-top:5px;letter-spacing:.5px}
+.elder-t{color:var(--elder)}.covenant-t{color:var(--covenant)}.abyss-t{color:var(--abyss)}
+.bench{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px;min-height:34px}
+.mini{border:1px solid var(--line);border-radius:7px;padding:5px 8px;font-size:11.5px;cursor:pointer;background:var(--panel2)}
+.mini:hover{border-color:var(--gold)}
+.syn{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:12px}
+.syn:last-child{border-bottom:0}
+.syn .desc{color:var(--muted);font-size:11px;text-align:right}
+.syn.active .name{color:var(--gold)}
+.choice{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.choice .btn{padding:10px 8px;text-align:left;line-height:1.5}
+.choice .btn b{display:block;font-size:12.5px}
+.choice .btn small{color:var(--muted);font-size:10.5px}
+.badge{display:inline-block;padding:2px 7px;border-radius:999px;font-size:10.5px;background:var(--gold-soft);color:var(--gold);margin-left:6px}
+.overlay{position:absolute;inset:0;background:rgba(10,15,20,.86);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;z-index:5;border-radius:var(--radius)}
+.overlay h3{margin:0;font-size:26px;letter-spacing:4px;color:var(--gold)}
+.overlay p{margin:0;color:var(--muted);font-size:12.5px}
+.overlay .btn{width:160px;text-align:center}
+footer{color:#6f838f;font-size:11px;line-height:1.8;margin-top:8px}
+@media(max-width:860px){
+  main{grid-template-columns:1fr}
+  .app{padding:12px 12px 30px}
+  .title h1{font-size:19px}
+  .unit .nm{font-size:9.5px}
+  .unit .st{font-size:8px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="title"><h1>诸神残局</h1><span>THE GODS' ENDGAME · MVP v1</span></div>
+    <div class="stats" id="stats"></div>
+  </header>
+  <main>
+    <section>
+      <div class="board" id="board"></div>
+      <div class="log" id="log"></div>
+      <div class="panel" style="margin-top:12px">
+        <h2>信仰抉择 · 本场生效</h2>
+        <div class="choice">
+          <button class="btn" id="prayBtn" type="button"><b>祈祷</b><small>全队 +8% 生命，腐化 -1</small></button>
+          <button class="btn" id="desBtn" type="button"><b>亵渎</b><small>全队 +18% 攻击，战后腐化 +1</small></button>
+        </div>
+        <p class="hint" id="faithHint">未选择则本场无加成。亵渎累积腐化满 3 触发反噬，并让深渊棋子进入商店。</p>
+      </div>
+    </section>
+    <aside>
+      <div class="panel" id="prepPanel">
+        <h2>商店 <span class="badge" id="goldTag">0 金</span></h2>
+        <div class="cards" id="shop"></div>
+        <div class="row" style="margin-top:9px">
+          <button class="btn sm" id="rerollBtn" type="button">刷新 · 1 金</button>
+          <button class="btn sm" id="startBtn" type="button" style="flex:1">开始战斗</button>
+        </div>
+        <h2 style="margin-top:16px">手牌 / 板凳</h2>
+        <p class="hint">点击手牌上阵，点击棋盘上我方棋子撤回。3 个同名同星自动合成升星。</p>
+        <div class="bench" id="bench"></div>
+      </div>
+      <div class="panel" id="battlePanel" style="display:none">
+        <h2>战斗进行中</h2>
+        <p class="hint" id="battleInfo"></p>
+        <button class="btn sm" id="speedBtn" type="button" style="margin-top:10px">加速 ×2</button>
+      </div>
+      <div class="panel">
+        <h2>谱系羁绊</h2>
+        <div id="synergy"></div>
+      </div>
+      <div class="panel">
+        <h2>战报</h2>
+        <p class="hint" id="ruleHint">8 波试炼 · 生命 20 · 每波胜利 +2 金，失败扣 1 + 存活敌人数 · 固定种子可复现</p>
+      </div>
+    </aside>
+  </main>
+  <footer>纯前端单文件原型 · 数值集中在 CONFIG，固定种子 20261216 · 无外部资源、无联网、无账号</footer>
+</div>
+
+<script>
+(function(){
+'use strict';
+
+/* ============ 单一配置表：调平衡只改这里 ============ */
+var CONFIG = {
+  SEED: 20261216,
+  DT: 0.16,
+  TICK_MS: 100,
+  SPEED_MS: 50,
+  BOARD_COLS: 4,
+  BOARD_ROWS: 2,
+  MAX_TURNS: 500,
+  LIFE_START: 20,
+  WAVE_COUNT: 8,
+  ECON: { startGold: 6, perWave: 2, unitCost: 2, rerollCost: 1 },
+  FAITH: { prayHp: 0.08, desAtk: 0.18, corruptionLimit: 3, backlashHp: -0.20 },
+  LINES: {
+    elder:     { name:'旧神 · 血誓', short:'旧神', color:'elder' },
+    covenant:  { name:'新神 · 律法', short:'新神', color:'covenant' },
+    abyss:     { name:'深渊 · 契约', short:'深渊', color:'abyss' }
+  },
+  SYNERGY: {
+    elder:     [ {n:2,hp:0.08}, {n:4,hp:0.18,healOnHit:4} ],
+    covenant:  [ {n:2,atk:0.08}, {n:4,atk:0.18,openShield:12} ],
+    abyss:     [ {n:2,aps:0.10}, {n:4,aps:0.22,killAps:0.15} ]
+  },
+  UNITS: [
+    {key:'warden',  name:'灰烬守望', en:'Ashen Warden',   line:'elder',    role:'守卫', hp:120, atk:10, aps:0.8, range:1, skill:{type:'shield',  every:4, v:12}},
+    {key:'rime',    name:'霜裔遗民', en:'Rimeborn',       line:'elder',    role:'控场', hp:105, atk:9,  aps:0.7, range:1, skill:{type:'slow',    every:3, v:0.15, dur:2}},
+    {key:'sapsayer',name:'树语者',   en:'Sapsayer',       line:'elder',    role:'治疗', hp:80,  atk:8,  aps:0.9, range:3, skill:{type:'heal',    every:3, v:14}},
+    {key:'candle',  name:'圣烛骑士', en:'Candle Knight',  line:'covenant', role:'前排', hp:100, atk:12, aps:0.9, range:1, skill:{type:'splash',  every:4, v:8}},
+    {key:'priest',  name:'赎罪司铎', en:'Shriven Priest', line:'covenant', role:'治疗', hp:75,  atk:8,  aps:1.0, range:3, skill:{type:'shieldAlly',every:3, v:10}},
+    {key:'herald',  name:'钟塔宣谕官',en:'Bell Herald',    line:'covenant', role:'增益', hp:85,  atk:11, aps:1.1, range:2, skill:{type:'aura',    every:0, v:0.10, dur:3}},
+    {key:'broker',  name:'狱契掮客', en:'Pact Broker',    line:'abyss',    role:'功能', hp:70,  atk:10, aps:1.0, range:2, skill:{type:'maxhp',   every:4, v:0.06}},
+    {key:'devourer',name:'七印噬者', en:'Seal Devourer',  line:'abyss',    role:'爆发', hp:65,  atk:16, aps:1.2, range:1, skill:{type:'double',  every:3, v:1}},
+    {key:'faceless',name:'无面侍者', en:'Faceless Acolyte',line:'abyss',    role:'刺客', hp:60,  atk:14, aps:1.3, range:2, skill:{type:'assassin',every:0, v:0}}
+  ],
+  WAVES: [
+    {n:1, lines:['elder'],                   count:2, power:1.00, star:1, cohesion:1.00},
+    {n:2, lines:['elder'],                   count:3, power:1.05, star:1, cohesion:1.00},
+    {n:3, lines:['covenant'],                count:3, power:1.10, star:1, cohesion:1.08},
+    {n:4, lines:['covenant'],                count:4, power:1.05, star:1, cohesion:1.10},
+    {n:5, lines:['abyss'],                   count:4, power:1.00, star:2, cohesion:1.10},
+    {n:6, lines:['abyss'],                   count:5, power:1.05, star:2, cohesion:1.12},
+    {n:7, lines:['elder','covenant','abyss'],count:6, power:1.05, star:2, cohesion:1.12},
+    {n:8, lines:['elder','covenant','abyss'],count:7, power:1.20, star:2, cohesion:1.15}
+  ]
+};
+var UNIT_MAP = {};
+CONFIG.UNITS.forEach(function(u){ UNIT_MAP[u.key] = u; });
+var STAR_MULT = [1, 1.6, 2.56];
+
+/* ============ 可复现随机数 ============ */
+function mulberry32(a){
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    var t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+/* ============ 状态 ============ */
+var state, battle, timer = null, fast = false, uidSeq = 1;
+function reset(){
+  state = {
+    rng: mulberry32(CONFIG.SEED),
+    wave: 1, gold: CONFIG.ECON.startGold, life: CONFIG.LIFE_START,
+    phase: 'prep', roster: [], board: new Array(8).fill(null),
+    shop: [], corruption: 0, choice: null, unlockedAbyss: false,
+    pendingBacklash: false, result: null, logs: []
+  };
+  if (timer) { clearInterval(timer); timer = null; }
+  battle = null; fast = false;
+  rollShop();
+  log('第 1 波开始：从商店购买棋子，点击手牌上阵。');
+  renderAll();
+}
+function log(msg){
+  state.logs.push(msg);
+  if (state.logs.length > 40) state.logs.shift();
+  var box = document.getElementById('log');
+  box.textContent = '';
+  state.logs.slice(-8).forEach(function(t){
+    var d = document.createElement('div'); d.textContent = t; box.appendChild(d);
+  });
+  box.scrollTop = box.scrollHeight;
+}
+function randInt(n){ return Math.floor(state.rng() * n); }
+
+/* ============ 商店 / 手牌 / 升星 ============ */
+function pool(){
+  return CONFIG.UNITS.filter(function(u){
+    return state.unlockedAbyss || u.line !== 'abyss';
+  });
+}
+function rollShop(){
+  var p = pool();
+  state.shop = [p[randInt(p.length)].key, p[randInt(p.length)].key, p[randInt(p.length)].key];
+}
+function reroll(){
+  if (state.phase !== 'prep' || state.gold < CONFIG.ECON.rerollCost) return;
+  state.gold -= CONFIG.ECON.rerollCost;
+  rollShop(); renderAll();
+}
+function buy(i){
+  if (state.phase !== 'prep') return;
+  var key = state.shop[i];
+  if (!key || state.gold < CONFIG.ECON.unitCost) return;
+  state.gold -= CONFIG.ECON.unitCost;
+  state.roster.push({uid: uidSeq++, key: key, star: 1});
+  state.shop[i] = null;
+  mergeAll();
+  log('购入 ' + UNIT_MAP[key].name + '。');
+  renderAll();
+}
+function mergeAll(){
+  var changed = true;
+  while (changed) {
+    changed = false;
+    var groups = {};
+    state.roster.forEach(function(r){
+      var k = r.key + '#' + r.star;
+      (groups[k] = groups[k] || []).push(r);
+    });
+    for (var k in groups) {
+      var g = groups[k];
+      if (g.length >= 3 && g[0].star < 3) {
+        var ids = g.slice(0,3).map(function(r){ return r.uid; });
+        state.roster = state.roster.filter(function(r){ return ids.indexOf(r.uid) === -1; });
+        state.board = state.board.map(function(u){ return ids.indexOf(u) === -1 ? u : null; });
+        var nr = {uid: uidSeq++, key: g[0].key, star: g[0].star + 1};
+        state.roster.push(nr);
+        var freed = -1;
+        for (var s = 0; s < state.board.length; s++) { if (!state.board[s]) { freed = s; break; } }
+        if (freed >= 0) state.board[freed] = nr.uid;
+        log('封神：' + UNIT_MAP[nr.key].name + ' 升至 ' + nr.star + '★');
+        changed = true;
+        break;
+      }
+    }
+  }
+}
+function unitByUid(uid){
+  for (var i = 0; i < state.roster.length; i++) if (state.roster[i].uid === uid) return state.roster[i];
+  return null;
+}
+function place(uid){
+  if (state.phase !== 'prep') return;
+  var slot = state.board.indexOf(null);
+  if (slot < 0) { log('棋盘已满，先撤回一个棋子。'); return; }
+  state.board[slot] = uid;
+  renderAll();
+}
+function unplace(slot){
+  if (state.phase !== 'prep' || state.board[slot] == null) return;
+  state.board[slot] = null;
+  renderAll();
+}
+
+/* ============ 羁绊 ============ */
+function synergy(){
+  var counts = {elder:0, covenant:0, abyss:0};
+  state.board.forEach(function(uid){
+    var r = unitByUid(uid);
+    if (r) counts[UNIT_MAP[r.key].line]++;
+  });
+  var mods = {hp:1, atk:1, aps:1, openShield:0, healOnHit:0, killAps:0};
+  var active = [];
+  Object.keys(CONFIG.SYNERGY).forEach(function(line){
+    var tiers = CONFIG.SYNERGY[line], tier = null;
+    tiers.forEach(function(t){ if (counts[line] >= t.n) tier = t; });
+    if (!tier) return;
+    active.push({line:line, n:tier.n, count:counts[line]});
+    if (tier.hp) mods.hp *= 1 + tier.hp;
+    if (tier.atk) mods.atk *= 1 + tier.atk;
+    if (tier.aps) mods.aps *= 1 + tier.aps;
+    if (tier.openShield) mods.openShield += tier.openShield;
+    if (tier.healOnHit) mods.healOnHit += tier.healOnHit;
+    if (tier.killAps) mods.killAps += tier.killAps;
+  });
+  return {counts:counts, mods:mods, active:active};
+}
+
+/* ============ 战斗 ============ */
+function buildFighters(){
+  var syn = synergy(), m = syn.mods, fs = [];
+  state.board.forEach(function(uid, slot){
+    var r = unitByUid(uid);
+    if (!r) return;
+    var u = UNIT_MAP[r.key], mult = STAR_MULT[r.star - 1];
+    fs.push(makeFighter(u, r.star, 'mine', slot % CONFIG.BOARD_COLS, Math.floor(slot / CONFIG.BOARD_COLS), mult));
+  });
+  var w = CONFIG.WAVES[Math.min(state.wave, CONFIG.WAVE_COUNT) - 1];
+  var enemyPool = CONFIG.UNITS.filter(function(u){ return w.lines.indexOf(u.line) >= 0; });
+  for (var i = 0; i < w.count; i++) {
+    var u2 = enemyPool[randInt(enemyPool.length)];
+    var col = i % CONFIG.BOARD_COLS, row = Math.floor(i / CONFIG.BOARD_COLS) % CONFIG.BOARD_ROWS;
+    fs.push(makeFighter(u2, w.star, 'enemy', CONFIG.BOARD_COLS + col, row, w.power * STAR_MULT[w.star - 1] * w.cohesion));
+  }
+  fs.forEach(function(f){
+    if (f.side === 'mine') {
+      f.maxHp *= m.hp; f.hp = f.maxHp;
+      f.atk *= m.atk; f.aps *= m.aps;
+      f.shield = m.openShield;
+      if (state.choice === 'pray') { f.maxHp *= 1 + CONFIG.FAITH.prayHp; f.hp = f.maxHp; }
+      if (state.choice === 'des') f.atk *= 1 + CONFIG.FAITH.desAtk;
+      if (state.pendingBacklash) { f.maxHp *= 1 + CONFIG.FAITH.backlashHp; f.hp = f.maxHp; }
+    }
+    f.cd = 0.4 + (f.x * 0.05);
+  });
+  return {fs:fs, syn:syn};
+}
+function makeFighter(u, star, side, x, y, mult){
+  return {
+    key:u.key, name:u.name, line:u.line, role:u.role, side:side, star:star,
+    x:x, y:y, maxHp:u.hp * mult, hp:u.hp * mult, atk:u.atk * mult,
+    aps:u.aps, range:u.range, skill:u.skill, shield:0, cd:0, hits:0,
+    slowUntil:0, auraUntil:0, id: side + '-' + x + '-' + y + '-' + Math.random().toString(36).slice(2,6)
+  };
+}
+function dist(a,b){ var dx = a.x - b.x, dy = a.y - b.y; return Math.sqrt(dx*dx + dy*dy); }
+function alive(fs, side){ return fs.filter(function(f){ return f.hp > 0 && f.side === side; }); }
+function findTarget(f, fs){
+  var foes = alive(fs, f.side === 'mine' ? 'enemy' : 'mine');
+  if (!foes.length) return null;
+  if (f.skill && f.skill.type === 'assassin') {
+    return foes.slice().sort(function(a,b){ return a.hp - b.hp; })[0];
+  }
+  var best = null, bd = 1e9;
+  foes.forEach(function(e){ var d = dist(f,e); if (d < bd) { bd = d; best = e; } });
+  return best;
+}
+function healLowest(fs, side, v){
+  var list = alive(fs, side).slice().sort(function(a,b){ return a.hp/a.maxHp - b.hp/b.maxHp; });
+  if (list.length) list[0].hp = Math.min(list[0].maxHp, list[0].hp + v);
+}
+function applySkill(f, target, fs, t){
+  var s = f.skill;
+  if (!s) return;
+  switch (s.type) {
+    case 'shield': f.shield += s.v; break;
+    case 'shieldAlly':
+      var weak = alive(fs, f.side).slice().sort(function(x,y){ return x.hp/x.maxHp - y.hp/y.maxHp; })[0];
+      if (weak) weak.shield += s.v;
+      break;
+    case 'heal': healLowest(fs, f.side, s.v); break;
+    case 'slow': if (target) target.slowUntil = t + s.dur; break;
+    case 'splash':
+      alive(fs, f.side === 'mine' ? 'enemy' : 'mine').forEach(function(e){ if (dist(f,e) <= 1.6) damage(e, s.v); });
+      break;
+    case 'maxhp': if (target) damage(target, target.maxHp * s.v); break;
+    case 'double': if (target) damage(target, f.atk); break;
+  }
+}
+function damage(t, v){
+  if (t.shield > 0) {
+    var ab = Math.min(t.shield, v); t.shield -= ab; v -= ab;
+  }
+  t.hp -= v;
+}
+function tick(){
+  if (!battle) return;
+  var fs = battle.fs, dt = CONFIG.DT, m = battle.syn.mods;
+  battle.t += dt; battle.turns++;
+  fs.forEach(function(f){
+    if (f.hp <= 0) return;
+    var target = findTarget(f, fs);
+    if (!target) return;
+    var aps = f.aps * (f.slowUntil > battle.t ? 0.85 : 1) * (f.auraUntil > battle.t ? 1.10 : 1);
+    var d = dist(f, target);
+    if (d <= f.range + 0.45) {
+      f.cd -= dt;
+      if (f.cd <= 0) {
+        damage(target, f.atk);
+        f.hits++;
+        f.cd += 1 / aps;
+        if (m.healOnHit && f.line === 'elder') f.hp = Math.min(f.maxHp, f.hp + m.healOnHit);
+        if (m.killAps && target.hp <= 0 && f.side === 'mine') f.aps *= 1 + m.killAps;
+        if (f.skill && f.skill.every > 0 && f.hits % f.skill.every === 0) applySkill(f, target, fs, battle.t);
+      }
+    } else {
+      var dx = target.x - f.x, dy = target.y - f.y, len = Math.sqrt(dx*dx + dy*dy) || 1;
+      var speed = 1.5;
+      f.x = Math.max(0, Math.min(8, f.x + dx / len * speed * dt));
+      f.y = Math.max(0, Math.min(1, f.y + dy / len * speed * dt));
+    }
+  });
+  var live = fs.filter(function(f){ return f.hp > 0; });
+  for (var i = 0; i < live.length; i++) {
+    for (var j = i + 1; j < live.length; j++) {
+      var a = live[i], b = live[j], dx = b.x - a.x, dy = b.y - a.y;
+      var dd = Math.sqrt(dx*dx + dy*dy);
+      if (dd < 0.55 && dd > 0.0001) {
+        var push = (0.55 - dd) / 2;
+        a.x = Math.max(0, Math.min(8, a.x - dx/dd*push));
+        a.y = Math.max(0, Math.min(1, a.y - dy/dd*push));
+        b.x = Math.max(0, Math.min(8, b.x + dx/dd*push));
+        b.y = Math.max(0, Math.min(1, b.y + dy/dd*push));
+      }
+    }
+  }
+  renderBattle();
+  var mine = alive(fs,'mine'), enemy = alive(fs,'enemy');
+  if (!mine.length || !enemy.length || battle.turns > CONFIG.MAX_TURNS) endBattle(!enemy.length && mine.length > 0);
+}
+function startBattle(){
+  if (state.phase !== 'prep') return;
+  if (!state.board.some(function(u){ return u != null; })) { log('至少上阵一个棋子才能开战。'); return; }
+  state.phase = 'battle';
+  var backlash = state.pendingBacklash;
+  battle = buildFighters();
+  state.pendingBacklash = false;
+  Object.assign(battle, {t:0, turns:0});
+  var s = synergy();
+  log('第 ' + state.wave + ' 波开战｜我方 ' + alive(battle.fs,'mine').length + ' 对敌方 ' + alive(battle.fs,'enemy').length +
+      '｜羁绊 ' + (s.active.length ? s.active.map(function(a){return CONFIG.LINES[a.line].short + a.n;}).join('、') : '无') +
+      '｜' + (state.choice === 'des' ? '亵渎' : state.choice === 'pray' ? '祈祷' : '无信仰加成') +
+      (backlash ? '｜深渊反噬生效' : ''));
+  renderAll();
+  renderBattle();
+  timer = setInterval(tick, fast ? CONFIG.SPEED_MS : CONFIG.TICK_MS);
+}
+function endBattle(win){
+  if (timer) { clearInterval(timer); timer = null; }
+  var survivors = alive(battle.fs, 'enemy').length;
+  if (state.choice === 'des') {
+    state.corruption++;
+    state.unlockedAbyss = true;
+    if (state.corruption >= CONFIG.FAITH.corruptionLimit) {
+      state.corruption = 0; state.pendingBacklash = true;
+      log('腐化满 3：深渊反噬生效，下一场全队 -20% 生命；深渊棋子已入商店。');
+    }
+  } else if (state.choice === 'pray') {
+    state.corruption = Math.max(0, state.corruption - 1);
+  }
+  state.choice = null;
+  if (win) {
+    state.gold += CONFIG.ECON.perWave;
+    log('第 ' + state.wave + ' 波胜利，+' + CONFIG.ECON.perWave + ' 金。');
+  } else {
+    var loss = 1 + survivors;
+    state.life -= loss;
+    log('第 ' + state.wave + ' 波失利，生命 -' + loss + '。');
+  }
+  state.wave++;
+  if (state.life <= 0) { state.result = 'lose'; state.phase = 'over'; }
+  else if (state.wave > CONFIG.WAVE_COUNT) { state.result = 'win'; state.phase = 'over'; }
+  else { state.phase = 'prep'; rollShop(); }
+  battle = null;
+  renderAll();
+}
+
+/* ============ 渲染 ============ */
+function el(id){ return document.getElementById(id); }
+function renderStats(){
+  var s = synergy();
+  var items = [
+    ['波次', state.wave + ' / ' + CONFIG.WAVE_COUNT],
+    ['生命', state.life, state.life <= 6],
+    ['金币', state.gold, false],
+    ['腐化', state.corruption + ' / ' + CONFIG.FAITH.corruptionLimit, state.corruption >= 2],
+    ['上阵', state.board.filter(function(u){return u!=null;}).length + ' / 8']
+  ];
+  var box = el('stats'); box.textContent = '';
+  items.forEach(function(it){
+    var d = document.createElement('div'); d.className = 'chip';
+    var k = document.createElement('div'); k.className = 'k'; k.textContent = it[0];
+    var v = document.createElement('div'); v.className = 'v' + (it[2] ? ' warn' : ''); v.textContent = it[1];
+    d.appendChild(k); d.appendChild(v); box.appendChild(d);
+  });
+  el('goldTag').textContent = state.gold + ' 金';
+}
+function renderShop(){
+  var box = el('shop'); box.textContent = '';
+  state.shop.forEach(function(key, i){
+    var d = document.createElement('div');
+    if (!key) { d.className = 'card empty'; d.textContent = '已售出'; box.appendChild(d); return; }
+    var u = UNIT_MAP[key];
+    d.className = 'card';
+    var cn = document.createElement('div'); cn.className = 'cn'; cn.textContent = u.name;
+    var cm = document.createElement('div'); cm.className = 'cm'; cm.textContent = u.role + ' · ' + u.hp + '血 / ' + u.atk + '攻';
+    var cl = document.createElement('div'); cl.className = 'cl ' + CONFIG.LINES[u.line].color + '-t'; cl.textContent = CONFIG.LINES[u.line].short + ' · ' + CONFIG.ECON.unitCost + '金';
+    d.appendChild(cn); d.appendChild(cm); d.appendChild(cl);
+    d.addEventListener('click', function(){ buy(i); });
+    box.appendChild(d);
+  });
+}
+function renderBench(){
+  var box = el('bench'); box.textContent = '';
+  var onBoard = state.board.filter(function(u){return u!=null;});
+  var bench = state.roster.filter(function(r){ return onBoard.indexOf(r.uid) === -1; });
+  if (!bench.length) { var p = document.createElement('span'); p.className = 'hint'; p.textContent = '板凳为空'; box.appendChild(p); }
+  bench.forEach(function(r){
+    var u = UNIT_MAP[r.key];
+    var b = document.createElement('div'); b.className = 'mini';
+    b.textContent = u.name + ' ' + '★'.repeat(r.star) + ' +';
+    b.title = '点击上阵';
+    b.addEventListener('click', function(){ place(r.uid); });
+    box.appendChild(b);
+  });
+}
+function renderSynergy(){
+  var s = synergy(), box = el('synergy'); box.textContent = '';
+  Object.keys(CONFIG.LINES).forEach(function(line){
+    var tiers = CONFIG.SYNERGY[line];
+    var cur = null;
+    tiers.forEach(function(t){ if (s.counts[line] >= t.n) cur = t; });
+    var d = document.createElement('div'); d.className = 'syn' + (cur ? ' active' : '');
+    var n = document.createElement('span'); n.className = 'name ' + CONFIG.LINES[line].color + '-t';
+    n.textContent = CONFIG.LINES[line].name + ' ' + s.counts[line];
+    var desc = document.createElement('span'); desc.className = 'desc';
+    desc.textContent = cur ? ('已激活 ' + cur.n + ' 件｜' + s.counts[line] + '/4') : ('2/4 件激活 · 当前 ' + s.counts[line]);
+    d.appendChild(n); d.appendChild(desc); box.appendChild(d);
+  });
+}
+function renderBoard(){
+  var board = el('board');
+  board.querySelectorAll('.slot,.unit,.overlay').forEach(function(n){ n.remove(); });
+  for (var i = 0; i < 8; i++) {
+    var col = i % CONFIG.BOARD_COLS, row = Math.floor(i / CONFIG.BOARD_COLS);
+    var slot = document.createElement('div');
+    slot.className = 'slot' + (state.phase === 'prep' ? ' mine' : '');
+    slot.style.left = (col / 8 * 100) + '%'; slot.style.top = (row / 2 * 100) + '%';
+    (function(idx){ slot.addEventListener('click', function(){ unplace(idx); }); })(i);
+    if (state.phase === 'prep' && !state.board[i]) {
+      var ph = document.createElement('span'); ph.className = 'ph'; ph.textContent = '+'; slot.appendChild(ph);
+    }
+    board.appendChild(slot);
+    if (state.board[i] != null && state.phase === 'prep') {
+      var r = unitByUid(state.board[i]);
+      if (r) board.appendChild(unitNode(UNIT_MAP[r.key], r.star, 'mine', col, row, 1, 1));
+    }
+  }
+  if (state.phase === 'over') {
+    var ov = document.createElement('div'); ov.className = 'overlay';
+    var h = document.createElement('h3'); h.textContent = state.result === 'win' ? '试炼终局 · 胜' : '诸神弃你而去';
+    var p = document.createElement('p'); p.textContent = state.result === 'win'
+      ? ('扛过 8 波，剩余生命 ' + state.life + '，腐化 ' + state.corruption)
+      : ('止步第 ' + (state.wave - 1) + ' 波');
+    var b = document.createElement('button'); b.className = 'btn'; b.textContent = '再来一局（同种子）';
+    b.addEventListener('click', reset);
+    ov.appendChild(h); ov.appendChild(p); ov.appendChild(b); board.appendChild(ov);
+  }
+}
+function unitNode(u, star, side, x, y, hpRatio, shield){
+  var d = document.createElement('div');
+  d.className = 'unit ' + CONFIG.LINES[u.line].color + (side === 'enemy' ? ' enemy' : '');
+  d.style.left = (x / 8 * 100) + '%'; d.style.top = (y / 2 * 100) + '%';
+  var body = document.createElement('div'); body.className = 'body';
+  var nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = u.name;
+  var st = document.createElement('div'); st.className = 'st'; st.textContent = '★'.repeat(star) + ' ' + u.role;
+  body.appendChild(nm); body.appendChild(st);
+  var hp = document.createElement('div'); hp.className = 'hp';
+  var fill = document.createElement('i'); fill.style.width = Math.max(0, Math.min(100, hpRatio * 100)) + '%';
+  hp.appendChild(fill);
+  d.appendChild(body); d.appendChild(hp);
+  return d;
+}
+function renderBattle(){
+  var board = el('board');
+  board.querySelectorAll('.unit').forEach(function(n){ n.remove(); });
+  battle.fs.forEach(function(f){
+    if (f.hp <= 0) return;
+    board.appendChild(unitNode(UNIT_MAP[f.key], f.star, f.side, f.x, f.y, f.hp / f.maxHp, f.shield));
+  });
+  var mine = alive(battle.fs,'mine').length, foes = alive(battle.fs,'enemy').length;
+  el('battleInfo').textContent = '第 ' + state.wave + ' 波｜我方 ' + mine + ' · 敌方 ' + foes + '｜' + battle.t.toFixed(1) + 's';
+}
+function renderAll(){
+  renderStats(); renderShop(); renderBench(); renderSynergy(); renderBoard();
+  var prep = state.phase === 'prep';
+  el('prepPanel').style.display = prep ? '' : 'none';
+  el('battlePanel').style.display = state.phase === 'battle' ? '' : 'none';
+  el('prayBtn').className = 'btn' + (state.choice === 'pray' ? ' on' : '');
+  el('desBtn').className = 'btn' + (state.choice === 'des' ? ' on' : '');
+  el('prayBtn').disabled = el('desBtn').disabled = !prep;
+  el('rerollBtn').disabled = !prep || state.gold < CONFIG.ECON.rerollCost;
+  el('startBtn').disabled = !prep;
+  el('startBtn').textContent = state.phase === 'battle' ? '战斗进行中' : (state.phase === 'over' ? '本局结束' : '开始战斗 →');
+  el('faithHint').textContent = state.pendingBacklash
+    ? '⚠ 深渊反噬待生效：下一场全队 -20% 生命。腐化 ' + state.corruption + '/3'
+    : (state.choice === 'des' ? '已选择亵渎：本场全队攻击 +18%，战后腐化 +1。'
+      : state.choice === 'pray' ? '已选择祈祷：本场全队生命 +8%，战后腐化 -1。'
+      : '未选择则本场无加成。亵渎累积腐化满 3 触发反噬，并让深渊棋子进入商店。');
+}
+
+/* ============ 交互 ============ */
+el('prayBtn').addEventListener('click', function(){ if (state.phase==='prep') { state.choice = state.choice === 'pray' ? null : 'pray'; renderAll(); } });
+el('desBtn').addEventListener('click', function(){ if (state.phase==='prep') { state.choice = state.choice === 'des' ? null : 'des'; renderAll(); } });
+el('rerollBtn').addEventListener('click', reroll);
+el('startBtn').addEventListener('click', startBattle);
+el('speedBtn').addEventListener('click', function(){
+  fast = !fast;
+  el('speedBtn').textContent = fast ? '恢复 ×1' : '加速 ×2';
+  if (timer) { clearInterval(timer); timer = setInterval(tick, fast ? CONFIG.SPEED_MS : CONFIG.TICK_MS); }
+});
+
+reset();
+})();
+</script>
+</body>
+</html>
