@@ -23,6 +23,12 @@ function apply(s, resetMode){
   state = s;
   if (resetMode) mode = null;
   render();
+  if (window.__SCENE3D__){
+    var anim = null;
+    var ev = s.event && s.event.action;
+    if (ev === 'act:attack' && s.selected) anim = { fid: s.selected.id };
+    window.__SCENE3D__.sync(s, anim);
+  }
 }
 async function post(path, body){
   try { apply(await api(path, body || {room:ROOM}), true); }

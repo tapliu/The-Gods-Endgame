@@ -13,3 +13,11 @@ Thumbs.db
 _check.js
 _c.js
 .workbuddy/tmp/state.json
+
+# 浏览器截图/日志/解包等验证副产物（验证脚本 .js/.py 仍入库）
+.workbuddy/tmp/*.png
+.workbuddy/tmp/*.log
+.workbuddy/tmp/*.html
+.workbuddy/tmp/*.tgz
+.workbuddy/tmp/package/
+.workbuddy/tmp/scene3d_test/

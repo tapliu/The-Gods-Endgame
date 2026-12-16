@@ -3,13 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>诸神残局 · 联机-ready 战棋</title>
+<title>诸神残局 · 3D 棋子战棋</title>
 <link rel="stylesheet" href="/static/style.css">
+<script type="importmap">
+{"imports":{"three":"/static/vendor/three.module.js"}}
+</script>
 </head>
 <body>
 <div class="app">
   <header>
-    <div class="title"><h1>诸神残局</h1><span>THE GODS' ENDGAME · 前后端版 v3</span></div>
+    <div class="title"><h1>诸神残局</h1><span>THE GODS' ENDGAME · 3D 版 v0.1</span></div>
     <div class="stats" id="stats"></div>
     <button class="btn sm" id="newBtn" type="button">重新开始</button>
   </header>
@@ -38,8 +41,8 @@
       <div class="panel" id="battlePanel" style="display:none">
         <h2>回合操作</h2>
         <p class="hint" id="battleInfo"></p>
-        <p class="hint"><b>点击我方棋子</b> → 绿格移动、展开操作小窗（攻击 / 防御 / 技能）。
-        选「攻击」后点击<b>红框敌人</b>；攻击后该棋子本回合锁定不可移动。准备完毕点「结束回合 →」。</p>
+        <p class="hint"><b>点击我方棋子</b> → 绿格移动、展开操作小窗（防御 / 技能）；点击<b>红框敌人</b>直接攻击。
+        3D 棋子会播放待机/攻击动画； WebGL 不可用时自动回退为平面棋子。准备完毕点「结束回合 →」。</p>
       </div>
       <div class="panel" id="faithPanel">
         <h2>信仰抉择 · 本场生效</h2>
@@ -65,8 +68,9 @@
       </div>
     </aside>
   </main>
-  <footer id="footer">服务端 FastAPI + 前端原生 JS · 固定种子 20261216 · 房间 solo</footer>
+  <footer id="footer">服务端 FastAPI + Three.js GLB 棋子 · 固定种子 20261216 · 房间 solo</footer>
 </div>
 <script src="/static/app.js"></script>
+<script type="module" src="/static/scene3d.js"></script>
 </body>
 </html>

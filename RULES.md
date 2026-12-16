@@ -18,7 +18,8 @@
 - 随机使用 mulberry32 等价固定种子 `20261216`，服务端生成，便于查 bug 与调平衡。
 - 前端不持有权威状态；任何玩法规则变更必须改服务端，禁止在前端补丁。
 - WebSocket 房间 `/ws/{room}` 已实现广播，但当前仍是单人 PvE；多人接入只在 `GameManager` / `Game.players` / 操作事件的玩家字段上扩展，不要重做状态层。
-- 验证方式：`py_compile` + `node --check` + `.workbuddy/tmp/python_smoke.py`（整局模拟）+ `e2e_http.py`（REST）+ `e2e_ws.py`（广播）+ `frontend_smoke.js`（首屏渲染）；浏览器界面需人工试玩确认，不可用模拟结果代替。
+- 验证方式：`py_compile` + `node --check` + `.workbuddy/tmp/python_smoke.py`（整局模拟）+ `e2e_http.py`（REST）+ `e2e_ws.py`（广播）+ `frontend_smoke.js`（首屏渲染）；3D 另需 GLB 解析/贴图字节校验与 Chrome 无头渲染截图；浏览器界面仍需人工试玩确认，不可用模拟结果代替。
+- 3D 模型由 `tools/gen_models.py` 程序化生成（原创低多边形几何拼装，固定种子可复现），运行时只读 `web/models/*.glb`；Three.js 本地化于 `web/vendor/`，禁止引入 CDN 或版权美术。
 
 ## 内容与题材边界
 
@@ -40,6 +41,7 @@
 | v2 战斗 | 玩家回合制，取消自动结算：移动 1 次（移动力 2、不可穿子）+ 攻击（攻速累积攻击次数、曼哈顿射程、攻击后锁定）；敌方按攻速排序 AI；18 回合上限按剩余生命判定 |
 | v3 架构 | FastAPI 服务端权威 + 原生 JS 前端；REST 操作 + WebSocket 房间广播；多人接入点已预留 |
 | v3 小窗 | 点击棋子显示可移动范围并展开操作小窗，**只保留 防御 / 技能**；选中后点红框敌人直接攻击、点绿格移动。小窗为顶层浮动面板，可拖到棋盘外，位置跨重绘保留，切换棋子重置 |
+| v0.1 3D | 棋子用程序化 GLB 低模 + Three.js 渲染（顶点色 + 基础贴图 + idle/attack 动画）；DOM 保留全部交互，3D 层 `pointer-events:none` 且必须抗 `innerHTML` 清空；WebGL 不可用自动降级为平面棋子 |
 | 明确不做 | 装备、利息经济、人口等级、多人对战（当前）、主动技能面板（v3 技能为每单位一个冷却技）、地形与职业相克、自动战斗 |
 
 ## 反馈与文档同步

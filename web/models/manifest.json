@@ -1,0 +1,65 @@
+[
+  {
+    "key": "warden",
+    "file": "models/warden.glb",
+    "verts": 120,
+    "tris": 212,
+    "bytes": 12472
+  },
+  {
+    "key": "rime",
+    "file": "models/rime.glb",
+    "verts": 126,
+    "tris": 232,
+    "bytes": 12884
+  },
+  {
+    "key": "sapsayer",
+    "file": "models/sapsayer.glb",
+    "verts": 180,
+    "tris": 336,
+    "bytes": 15856
+  },
+  {
+    "key": "candle",
+    "file": "models/candle.glb",
+    "verts": 140,
+    "tris": 256,
+    "bytes": 13656
+  },
+  {
+    "key": "priest",
+    "file": "models/priest.glb",
+    "verts": 208,
+    "tris": 400,
+    "bytes": 17520
+  },
+  {
+    "key": "herald",
+    "file": "models/herald.glb",
+    "verts": 156,
+    "tris": 296,
+    "bytes": 14556
+  },
+  {
+    "key": "broker",
+    "file": "models/broker.glb",
+    "verts": 156,
+    "tris": 296,
+    "bytes": 14604
+  },
+  {
+    "key": "devourer",
+    "file": "models/devourer.glb",
+    "verts": 204,
+    "tris": 372,
+    "bytes": 17160
+  },
+  {
+    "key": "faceless",
+    "file": "models/faceless.glb",
+    "verts": 128,
+    "tris": 232,
+    "bytes": 12972
+  }
+]
