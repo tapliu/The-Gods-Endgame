@@ -18,7 +18,7 @@ from .game import CONFIG, manager
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 
-app = FastAPI(title="诸神残局 · 单机肉鸽挑战", version="4.1")
+app = FastAPI(title="诸神残局 · 单机肉鸽爬塔", version="5.0")
 app.mount("/static", StaticFiles(directory=str(WEB)), name="static")
 
 
@@ -52,6 +52,10 @@ class FaithReq(RoomReq):
 
 class SelectReq(RoomReq):
     fid: Optional[str] = None
+
+
+class NodeReq(RoomReq):
+    nodeId: str
 
 
 class AutoReq(RoomReq):
@@ -183,6 +187,27 @@ async def pick_weapon(req: IndexReq) -> Dict[str, Any]:
     """每过 2 关的武器三选一；未选完前 phase=reward，不能开下一关。"""
     manager.get(req.room).pick_weapon(req.index)
     return await publish(req.room, req.playerId, "pickweapon")
+
+
+@app.post("/api/enternode")
+async def enter_node(req: NodeReq) -> Dict[str, Any]:
+    """在爬塔图上选择下一列的可达节点。"""
+    manager.get(req.room).enter_node(req.nodeId)
+    return await publish(req.room, req.playerId, "enternode")
+
+
+@app.post("/api/pickevent")
+async def pick_event(req: IndexReq) -> Dict[str, Any]:
+    """奇遇节点二/三选一，结算后自动回到爬塔图。"""
+    manager.get(req.room).pick_event(req.index)
+    return await publish(req.room, req.playerId, "pickevent")
+
+
+@app.post("/api/continue")
+async def continue_run(req: RoomReq) -> Dict[str, Any]:
+    """战败结算页确认：回到本关备战重试。"""
+    manager.get(req.room).continue_after_defeat()
+    return await publish(req.room, req.playerId, "continue")
 
 
 @app.post("/api/start")

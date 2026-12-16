@@ -71,7 +71,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;margin-top:
 .cmd button span{color:var(--muted);font-size:10px}
 .cmd .tip{color:var(--muted);font-size:10px;line-height:1.5;margin-top:7px}
 .ghost{position:fixed;z-index:99;pointer-events:none;transform:translate(-50%,-50%);background:var(--gold-soft);border:1px solid var(--gold);color:var(--gold);border-radius:8px;padding:7px 11px;font-size:12.5px;font-weight:600;box-shadow:0 6px 18px rgba(0,0,0,.6)}
-.overlay{position:absolute;inset:0;background:rgba(10,15,20,.88);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;z-index:10}
+.overlay{position:absolute;inset:0;background:rgba(10,15,20,.95);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;z-index:10}
 .overlay h3{margin:0;font-size:26px;letter-spacing:4px;color:var(--gold)}
 .overlay p{margin:0;color:var(--muted);font-size:12.5px}
 .overlay .btn{width:180px;text-align:center}
@@ -139,6 +139,56 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;margin-top:
 .dgrid .dv{font-size:13px;font-weight:600;margin-top:2px}
 .skill{margin-top:9px;padding:8px;background:var(--panel2);border:1px solid var(--line);border-radius:7px;font-size:11.5px;line-height:1.6}
 .skill b{color:var(--gold)}
+/* 爬塔路线图：左 → 右，多路线交叉 */
+.towerpanel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;margin-top:16px}
+.towerhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.towerhead h2{margin:0;font-size:13px;font-weight:600;letter-spacing:1px;color:var(--gold)}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:10.5px;color:var(--muted)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+.mapscroll{overflow-x:auto;margin-top:10px;padding-bottom:4px}
+.towermap{position:relative;min-width:1000px;height:210px;border-radius:8px;background:linear-gradient(180deg,rgba(215,180,106,.035),transparent)}
+.maplane{position:absolute;left:3%;right:3%;height:1px;background:repeating-linear-gradient(90deg,rgba(45,61,73,.5) 0 6px,transparent 6px 12px)}
+.maplines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.maplines path{fill:none;stroke:#3c5361;stroke-width:1.5}
+.maplines path.cross{stroke:#546b58;stroke-dasharray:4 3}
+.maplines path.taken{stroke:var(--gold);stroke-width:2.8}
+.maplines path.open{stroke:var(--ok);stroke-width:2.2}
+.mnode{position:absolute;width:32px;height:32px;border-radius:50%;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;background:var(--panel2);border:2px solid var(--line);color:#637783;z-index:2;user-select:none}
+.mnode .colno{position:absolute;bottom:-17px;font-size:9px;color:#5b6f7b;font-weight:400}
+.mnode.type-battle{color:#93a6b1}
+.mnode.type-elite{color:#e0c884;border-color:rgba(224,200,132,.5)}
+.mnode.type-ambush{color:#e08b81;border-color:rgba(224,139,129,.5)}
+.mnode.type-event{color:#8fb98d;border-color:rgba(143,185,141,.5)}
+.mnode.type-rest{color:#7fc59b;border-color:rgba(127,197,155,.5)}
+.mnode.type-boss{color:#d7b46a;border-color:rgba(215,180,106,.6)}
+.mnode.locked{opacity:.72}
+.mnode.missed{opacity:.22}
+.mnode.cleared{background:#22392f;border-color:var(--ok);color:var(--ok)}
+.mnode.current{border-color:var(--gold);color:var(--gold);box-shadow:0 0 0 4px rgba(215,180,106,.16)}
+.mnode.available{cursor:pointer;border-color:var(--gold);color:var(--gold);background:var(--gold-soft);box-shadow:0 0 0 4px rgba(215,180,106,.12);animation:mappulse 1.7s infinite}
+.mnode.available:hover{transform:translate(-50%,-50%) scale(1.14)}
+@keyframes mappulse{50%{box-shadow:0 0 0 8px rgba(215,180,106,.04)}}
+.mnode.type-boss{border-radius:7px}
+.mnode.type-event{border-style:dashed}
+.mnode.weapon::after{content:'★';position:absolute;top:-9px;right:-8px;font-size:10px;color:var(--gold)}
+/* 奇遇 / 战败结算浮层 */
+.overlay.event h3{font-size:21px;letter-spacing:3px}
+.overlay.event .etext{text-align:center;max-width:86%;line-height:1.7}
+.ecard{width:min(30%,190px);min-width:150px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 10px;cursor:pointer;text-align:center;transition:border-color .15s,transform .15s}
+.ecard:hover{border-color:var(--gold);transform:translateY(-3px)}
+.ecard .en{font-size:13.5px;font-weight:600;color:var(--ink)}
+.ecard .ed{font-size:11px;color:var(--muted);line-height:1.6;margin-top:7px;min-height:32px}
+.ecard .ep{font-size:11px;color:var(--gold);margin-top:8px}
+.overlay.defeat h3{color:var(--err)}
+.overlay.defeat .why{color:var(--err);font-size:12.5px}
+.dstats{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:2px 0}
+.dstats div{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 12px;min-width:88px;text-align:center}
+.dstats .k{font-size:10px;color:var(--muted)}
+.dstats .v{font-size:14px;font-weight:600;margin-top:3px}
+.dstats .v.bad{color:var(--err)}
+.dstats .v.good{color:var(--ok)}
+.overlay .btnrow{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.overlay .btnrow .btn{width:auto;min-width:150px}
 footer{color:#6f838f;font-size:11px;line-height:1.8;margin-top:8px}
 @media(max-width:900px){
   main{grid-template-columns:1fr}

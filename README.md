@@ -1,10 +1,10 @@
 # 《诸神残局》The Gods' Endgame
 
-以原创神魔幻想为题材的**单机肉鸽 PvE 回合制战棋**：8×8 格子战场，拖动布阵，一局连闯 **12 关挑战**。棋子通过 **3 个同名同星三合一升星（最高 3★）** 养成，**每通过 2 关从对应阶武器中三选一（共 5 阶依次递增）**，敌方等级、星级、数量、谱系阵容与首领按关卡递增。棋子以 **low poly 卡通 GLB + Three.js** 实时渲染（PBR 基础色/粗糙度贴图、三骨骼蒙皮、待机与攻击骨骼动画、三系配色）；沿用**前后端分离**架构（本地 FastAPI 权威状态 + 原生 JS 前端）实现单人战役，房间/玩家标识仍作为后续联机预留，当前无多人对战。
+以原创神魔幻想为题材的**单机肉鸽 PvE 回合制战棋**：一张**从左往右、4 条相互交叉路线**的爬塔图串起 **12 关挑战**，路线节点包含战斗 / 精英 / 突然袭击 / 奇遇 / 篝火休整 / 关底首领；8×8 格子战场拖动布阵，棋子通过 **3 个同名同星三合一升星（最高 3★）** 养成，**每完成 2 列（2/4/6/8/10 关）从对应阶武器中三选一（共 5 阶依次递增）**，敌方等级、星级、数量、谱系阵容与首领按关卡递增。棋子以 **low poly 卡通 GLB + Three.js** 实时渲染（PBR 基础色/粗糙度贴图、三骨骼蒙皮、待机与攻击骨骼动画、三系配色）；沿用**前后端分离**架构（本地 FastAPI 权威状态 + 原生 JS 前端）实现单人战役，房间/玩家标识仍作为后续联机预留，当前无多人对战。
 
 灵感来自 Dota 自走棋系与经典格子战棋的**机制与气质**，设定全部原创，不借用任何版权期内的专有名词与美术。
 
-- 当前版本：**v0.3.1**（单机肉鸽挑战关卡 + 战斗托管 AI 版）
+- 当前版本：**v0.4.0**（横向爬塔图 + 交叉路线 + 节点事件 + 战败结算版）
 - 设计/开发文档：`game-design/游戏开发大纲.md`
 - 规则与边界：`RULES.md`
 
@@ -35,20 +35,20 @@
 ### 一局流程
 
 ```
-备战阶段（商店买棋子 → 拖动布阵 → 三合一升星 → 选择信仰）
-    ↓ 开始战斗
-玩家回合：点我方棋子 → 绿格移动 / 点红框敌人直接攻击 / 防御 / 技能
-    ↓ 结束回合
-敌方回合：服务端按攻速排序逐个行动，广播结果
+爬塔图（12 列 × 4 条交叉路线，从左往右）→ 在绿色闪烁节点中选下一关
     ↓
-一方全灭 或 18 回合上限 → 结算
-    ├ 过关：+5 金、关卡 +1；每过 2 关 → 武器三选一（1→5 阶递增）
-    └ 失败：-1 生命、+3 金重整，关卡不推进，可重复挑战本关
+按节点类型分流：
+  战斗 / 精英 / 突袭 / 首领 → 备战 → 玩家回合制战斗（可开托管 AI）
+  奇遇 → 三选一抉择（金币 / 生命 / 棋子 / 腐化…）
+  篝火休整 → +1 生命 +3 金、免费刷新
     ↓
-成长（升星 / 武器全队增益 / 羁绊重算）→ 回到备战阶段
+节点完成 → 每 2 关武器三选一（1→5 阶递增）→ 回到地图继续选路
+    ↓
+战败 → 战败结算浮层（关卡 / 节点 / 回合 / 原因 / 敌我存活 / 扣生命 / 补偿）
+      → 「重整旗鼓」重复挑战本关；生命归零 → 终局战绩
 ```
 
-**通关第 12 关获胜**，生命归零结束本局。初始生命 12、金币 8。每局随机种子（页脚可查），「重新开始」会生成全新挑战。
+**通过第 12 关的列**获胜，生命归零结束本局。初始生命 12、金币 8。每局随机种子（页脚可查），「重新开始」会生成全新地图与事件序列。
 
 ### 备战
 
@@ -59,6 +59,27 @@
   - **祈祷**：全队生命 +8%，战后腐化 −1。
   - **亵渎**：全队攻击 +18%，战后腐化 +1。
   - 不选则无加成。腐化满 3 触发反噬：下一场全队生命 −20%，并解锁深渊系棋子。
+
+### 爬塔路线图与节点事件（v0.4.0）
+
+页面顶部是一张**从左往右推进**的横向爬塔图：12 列 × **4 条相互交叉的路线**（`CONFIG.map`）。每列必须选 1 个节点，相邻列允许 `±1` 换道，所以路线会不断交叉、分岔又汇合；金框是当前位置，绿色闪烁节点是下一步可选（点击即进入），金色实线是已走路径，虚线是交叉边，节点上的 ★ 表示该关通过后有武器三选一。节点按类型着色，鼠标悬停可见说明。
+
+| 节点 | 效果 |
+| --- | --- |
+| 战斗 · 神魔试炼 | 常规战斗，敌方按关卡成长 |
+| 精英 · 精英拦路 | 敌方强度 +18%，额外 1 名敌人 |
+| 袭 · 突然袭击 | **敌方先手一轮**，我方开局 −8% 生命 |
+| 奇 · 奇遇 | 从 6 种奇遇里随机一种，三选一抉择（收益与代价并存） |
+| 息 · 篝火休整 | +1 生命、+3 金，商店免费刷新；不经过战斗直接完成该列 |
+| 王 · 关底首领 | 第 4/8/12 列固定出现，敌方首领大幅强化 |
+
+- **路线可绕开战斗**：奇遇 / 休整节点也能完成一列，所以选路本身就是策略；但第 12 列必为战斗/精英/突袭，不能靠休整绕过终点。武器奖励按「完成的列」触发，走非战斗路线**不会错过 5 阶武器**。
+- **奇遇池**：荒野祭坛、流浪铸匠、深渊低语、遗落的军械库、赌命商队、星陨之夜；选项效果为生命 / 金币 / 腐化 / 随机 1★ 棋子 / 免费刷新商店的组合，服务端权威结算（金币不为负、生命与腐化有上下限）。奇遇致生命归零会直接进入终局战绩。
+- 每局按随机种子生成地图与事件序列，同时保证**每个节点都有入边/出边且从起点可达**；传 `seed` 可复现整张图。
+
+### 战败结算与终局战绩
+
+单场战败不再只留一条日志，而是进入 `defeat` 阶段弹出**战败结算浮层**：显示关卡、节点类型、战斗回合数、落败原因（我方全员倒下 / 18 回合耗尽按剩余生命判定）、敌我存活数、扣 1 生命与 +3 金补偿、剩余生命与武器阶数。点「重整旗鼓」回到本关备战，**关卡不推进、路线不变**，可调整阵容后重复挑战；「重新开始」则换一局新随机挑战。生命归零时进入 `over` 的**终局战绩浮层**：胜/负、抵达与通关列数、5 阶武器清单、战斗/奇遇/休整次数、种子与剩余资源。
 
 ### 战斗操作
 
@@ -144,7 +165,7 @@
 
 ## 武器 · 5 阶三选一（v0.3 新增）
 
-**每通过 2 关**进入奖励阶段，从**当前阶**的 3 件武器中三选一；阶数严格按 1→5 依次递增，选完才能继续下一关。武器是**全队永久增益**（本局不可更换），与装备栏/装备合成无关——装备系统仍未实现。
+**每完成 2 列（第 2/4/6/8/10 关）**进入奖励阶段，从**当前阶**的 3 件武器中三选一；阶数严格按 1→5 依次递增，选完才能继续选路。按「完成的列」触发，走奇遇/休整路线也不会漏奖励。武器是**全队永久增益**（本局不可更换），与装备栏/装备合成无关——装备系统仍未实现。
 
 | 阶 | 解锁 | 三选一候选（全队增益） |
 | --- | --- | --- |
@@ -181,19 +202,19 @@
 
 ## 技术架构
 
-- `server/game.py`：权威规则核心——CONFIG、`stage_plan()` 关卡成长、`weapon_mods()` 5 阶武器、商店/三合一升星/布阵、羁绊、回合制战斗、`ai_act()` / `auto_step()` 托管 AI、关卡结算与奖励阶段、房间表 `GameManager`。
-- `server/main.py`：FastAPI——静态页面、REST 操作（含 `/api/pickweapon`、`/api/auto`、`/api/autostep`）、WebSocket 房间广播、每房间一个 `auto_loop` 后台任务按节奏驱动托管并逐步广播。
+- `server/game.py`：权威规则核心——CONFIG、`generate_tower()` 爬塔图、`stage_plan()` 关卡成长、`weapon_mods()` 5 阶武器、`EVENTS` 奇遇池、`enter_node()`/`pick_event()`/`complete_node()` 路线与节点状态机、商店/三合一升星/布阵、羁绊、回合制战斗、`ai_act()` / `auto_step()` 托管 AI、`end_battle()` 战败结算与 `finish_run()` 终局战绩、房间表 `GameManager`。
+- `server/main.py`：FastAPI——静态页面、REST 操作（含 `/api/pickweapon`、`/api/enternode`、`/api/pickevent`、`/api/continue`、`/api/auto`、`/api/autostep`）、WebSocket 房间广播、每房间一个 `auto_loop` 后台任务按节奏驱动托管并逐步广播。
 - `web/`：原生 HTML/CSS/JS，只渲染服务端快照并提交操作，不本地判定战斗；`scene3d.js` 为 Three.js GLB 棋子渲染层。
 - `tools/gen_models.py`：程序化生成 9 个 GLB 模型、PBR 贴图、骨架与动画（离线工具，不参与运行时）。
 - 运行时依赖：fastapi / uvicorn / websockets（见 `requirements.txt`），无 npm、无前端框架、无账号系统、无外部资源；Three.js 已本地化为静态文件。建模依赖（numpy/pillow/trimesh/scipy）仅在重新生成模型时需要。
 
 ### REST API
 
-`/api/state`、`/api/new`（可传 `seed`）、`/api/buy`、`/api/reroll`、`/api/deploy`、`/api/unplace`、`/api/autodeploy`、`/api/faith`、**`/api/pickweapon`**、`/api/start`、`/api/select`、`/api/act`、`/api/endturn`、`/api/step`、**`/api/auto`**（`{on:true|false}` 开关托管）、**`/api/autostep`**（单步推进，调试/确定性测试用）。快照 `phase` 为 `prep | battle | reward | over`，`reward` 阶段 `start` 被阻断；`auto` 表示托管开关，`battle.autoDone` 为本回合已由 AI 处理的单位数，`constants.autoDelay` 为每步间隔。
+`/api/state`、`/api/new`（可传 `seed`）、`/api/buy`、`/api/reroll`、`/api/deploy`、`/api/unplace`、`/api/autodeploy`、`/api/faith`、`/api/pickweapon`、**`/api/enternode`**（`{nodeId}`，校验 `map` 阶段与可达性）、**`/api/pickevent`**（`{index}`）、**`/api/continue`**（战败后重整）、`/api/start`、`/api/select`、`/api/act`、`/api/endturn`、`/api/step`、`/api/auto`（`{on:true|false}`）、`/api/autostep`。快照 `phase` 为 `prep | battle | map | event | reward | defeat | over`；`reward` / `defeat` 阶段 `start` 被阻断；`tower` 给出 `nodes`/`edges`/`current`/`available`/`path`/`stats`，`encounter` 为待选奇遇（广播里的 `event` 是操作事件，两者不冲突），`defeat` 为战败结算，`finale` 为终局战绩，`auto` 表示托管开关，`battle.autoDone` 为本回合已由 AI 处理的单位数。
 
 ### WebSocket 与多人预留
 
-`/ws/{room}?playerId=xxx`：连接即收到全量状态；任何 REST 操作由服务端广播给房间内所有客户端。房间按 `room` 参数隔离（默认 `solo`）。`GameManager.rooms`、`Game.players` 与广播事件的 `by` 字段是前期联机预留，仍可用于本地多窗口同步查看同一局；**v0.3 玩法为纯单机 PvE，没有匹配、没有对手玩家，这些字段不参与任何玩法判定。**
+`/ws/{room}?playerId=xxx`：连接即收到全量状态；任何 REST 操作由服务端广播给房间内所有客户端。房间按 `room` 参数隔离（默认 `solo`）。`GameManager.rooms`、`Game.players` 与广播事件的 `by` 字段是前期联机预留，仍可用于本地多窗口同步查看同一局；**v0.3 起的玩法为纯单机 PvE，没有匹配、没有对手玩家，这些字段不参与任何玩法判定。**
 
 ### 目录结构
 
@@ -201,12 +222,12 @@
 zizouqi/
 ├── README.md / RULES.md / requirements.txt / run.bat
 ├── server/
-│   ├── game.py      ← 权威游戏核心：CONFIG、关卡成长、5 阶武器、回合制、AI、房间管理
+│   ├── game.py      ← 权威游戏核心：CONFIG、爬塔图/事件、关卡成长、5 阶武器、回合制、AI
 │   └── main.py      ← FastAPI：静态页面 + REST + WebSocket 广播
 ├── web/
 │   ├── index.html   ← 页面骨架（importmap 解析 three）
-│   ├── style.css    ← 样式（含可拖拽操作小窗、3D 层）
-│   ├── app.js       ← 渲染 / 拖动 / 小窗 / API / WS
+│   ├── style.css    ← 样式（含爬塔图、可拖拽操作小窗、3D 层）
+│   ├── app.js       ← 渲染 / 拖动 / 小窗 / 爬塔图 / 浮层 / API / WS
 │   ├── scene3d.js   ← Three.js 3D 棋子渲染层（GLB 加载/动画/降级）
 │   ├── models/      ← 9 个 GLB 棋子模型 + manifest.json
 │   └── vendor/      ← three.module.js / GLTFLoader / BufferGeometryUtils / SkeletonUtils
@@ -223,10 +244,10 @@ zizouqi/
 
 ## 验证状态
 
-- 服务端：`.venv` 已装依赖；`py_compile` 通过；`python_smoke.py` 整局 12 关**通关胜、剩 9 生命**，技能与防御路径覆盖；`roguelike_smoke.py` **464 项断言**（关卡曲线、5 阶武器递增、3 合 1 与 3★ 上限、失败重试、3 个种子整局模拟）全过；新增 `auto_smoke.py` **3907 项断言**（开关时机、托管期间手动操作被拒、中途接管、AI 确定性、3 个种子整局托管，其中 20261216 通关）全过。
-- API：`e2e_http.py` 通过；`roguelike_e2e_http.py` 真实打通前 4 关，验证奖励序列 `(2,1)/(4,2)`、奖励期开战被阻断、选武器增益进入快照；新增 `auto_e2e_http.py`：后台托管 **67 次逐步广播**打完一场并自动关闭、托管期间手动指令被拒、中途取消后手动结束回合生效、`/api/autostep` 单步可用。
+- 服务端：`.venv` 已装依赖；`py_compile` 通过；`python_smoke.py` 整局 12 关状态机模拟通过；`roguelike_smoke.py` **713 项断言**（关卡曲线、5 阶武器递增、3 合 1 与 3★ 上限、失败结算与重试、3 个种子整局）；`auto_smoke.py` **3493 项断言**（托管开关/锁定/接管/确定性、3 个种子整局托管）；新增 **`tower_smoke.py` 2534 项断言**（12×4 图连通性/交叉边/可达性、节点类型分布、6 种奇遇效果、突袭先手、精英强化、休整、战败结算字段、终局战绩、按列触发武器、3 种子整局）全过。
+- API：`e2e_http.py`、`roguelike_e2e_http.py`、`auto_e2e_http.py` 通过；新增 **`tower_e2e_http.py`** 用真实 REST 走完一整局（45 个宏观步骤：`prep/map/event/reward/defeat/over` 全阶段覆盖、5 次武器三选一、3 次奇遇、10 次战败结算、终局战绩），并验证非法节点/备战期选路/结算期开战均被拒绝。
 - WebSocket：初始快照、单客户端广播、双客户端同房间广播均通过；托管每步 `auto:step` 事件广播在 E2E 中逐条校验。
-- 前端：`node --check` 通过；DOM 桩首屏渲染 64 格 + 战斗单位；`cmd_drag_smoke.js`、`click_attack_smoke.js` 回归通过；`roguelike_frontend_smoke.js`、新增 `auto_frontend_smoke.js`（托管按钮状态切换、AI 角标、托管期间点击/拖动锁定、接管后交互恢复）通过；Chrome 无头截图确认奖励浮层、备战界面与托管中界面（`.workbuddy/tmp/rogue-reward.png`、`rogue-prep.png`、`auto-battle.png`、`auto-running.png`），无 JS console 报错。
+- 前端：`node --check` 通过；DOM 桩首屏渲染 64 格 + 战斗单位；`cmd_drag_smoke.js`、`click_attack_smoke.js`、`roguelike_frontend_smoke.js`、`auto_frontend_smoke.js` 回归通过；新增 **`tower_frontend_smoke.js`**（48 节点与 4 条路线底纹、SVG 交叉边、节点状态/图例/提示、点击选路提交、奇遇三选一、战败结算浮层、终局战绩浮层）通过；Chrome 无头截图确认爬塔图选路、奇遇抉择与战败结算（`.workbuddy/tmp/tower-map2.png`、`tower-event.png`、`tower-defeat.png`），无 JS console 报错。
 - 3D（v0.2）：9 个 GLB 经 `trimesh` 重载合法；`glb_v2_check.py` 225 项结构断言（三角数上限、双 PBR 贴图 PNG 解码、skin/IBM/蒙皮属性、骨骼动画通道、无背景节点）全过；真实 `GLTFLoader` 162 项解析断言全过（`SkinnedMesh`、3 骨骼、双贴图材质、idle 骨骼求值、`SkeletonUtils` 克隆体独立骨架与动画）；Chrome 无头实测模型正确落位、卡通配色与轮廓可辨、无 console 报错；WebGL 降级路径已在无 GPU 环境验证。
 - 验证脚本在 `.workbuddy/tmp/`（含 `glb_v2_check.py`、`scene3d_test/glb_parse.mjs`）；后者运行前需把 `web/vendor/` 下 4 个 Three.js 文件复制到 `scene3d_test/` 并将其中 `from 'three'` 改为 `from './three.module.js'`（Node 无 importmap）。
 - **尚未做真机浏览器人工试玩**：3D 手感、动画节奏与布局需实际点一遍确认。
@@ -237,10 +258,11 @@ zizouqi/
 
 - 主运行产物是 `server/` + `web/`，不引入前端框架、npm、账号系统。
 - 所有数值集中在 `server/game.py` 的 `CONFIG`（关卡/武器/经济分节）；每局随机种子，传 `seed` 可复现；服务端权威状态 + 客户端纯渲染。
-- 每轮改动后跑 `node --check` / `py_compile` + 整局模拟 + 肉鸽/托管断言 + HTTP/WS E2E + 前端 DOM 桩；浏览器界面须人工试玩。托管节奏只改 `CONFIG.auto.delay`，AI 策略集中在 `ai_target()` / `ai_move()` / `ai_skill_decision()` / `ai_act()`。
+- 每轮改动后跑 `node --check` / `py_compile` + 整局模拟 + 肉鸽/托管/爬塔断言 + HTTP/WS E2E + 前端 DOM 桩；浏览器界面须人工试玩。托管节奏只改 `CONFIG.auto.delay`，AI 策略集中在 `ai_target()` / `ai_move()` / `ai_skill_decision()` / `ai_act()`；地图与节点数值集中在 `CONFIG.map` / `CONFIG.node` / `EVENTS`。
 
 ## 版本
 
+- **v0.4.0**：修复战败无结算 + 横向爬塔图。新增 `defeat` 阶段与战败结算浮层（关卡/节点/回合/原因/敌我存活/扣生命/补偿）、`over` 终局战绩；12 列 × 4 条相互交叉路线的爬塔图，节点分流战斗/精英/突然袭击/奇遇/篝火休整/首领，6 种奇遇三选一；武器奖励改为按完成的列触发，走非战斗路线也拿得到 5 阶武器；新增 `/api/enternode`、`/api/pickevent`、`/api/continue`。
 - **v0.3.1**：战斗托管。新增「托管 · AI 接管」按钮与服务端权威自动 AI（集火 / 寻路靠近 / 技能 / 防御 / 回合切换），按 0.3 秒/步广播推进，随时可手动接管，战斗结束自动关闭；`/api/auto`、`/api/autostep` 与每房间后台驱动任务；托管期间前后端双重锁定手动操作。
 - **v0.3.0**：单机肉鸽挑战关卡。12 关连续挑战；3 个同名同星升星、上限 3★（×1.8 / ×3.24）；每过 2 关三选一武器共 5 阶依次递增；敌方等级/星级/数量/谱系/首领按关成长；失败扣 1 生命重试本关、通关 12 关获胜；每局随机种子、商店定向刷新与 x/3 升星进度；奖励浮层、5 阶武器阶梯与关卡 HUD；`/api/pickweapon` 与 `reward` 阶段。
 - **v0.2.0**：建模策略升级。9 个 GLB 重做为 low poly 卡通硬边（76–148 三角）、PBR 基础色 + 粗糙度双贴图、三骨骼蒙皮与骨骼驱动 idle/attack 动画，GLB 无任何背景节点；渲染层接入 `SkeletonUtils` 独立骨架克隆与逐实例材质；明快化调色、降低底座环视觉权重。

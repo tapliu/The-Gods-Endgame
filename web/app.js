@@ -40,7 +40,7 @@ function refresh(){ return api('/api/state?room=' + ROOM).then(function(s){ appl
 function render(){
   if (!state) return;
   renderStats(); renderShop(); renderBench(); renderSynergy(); renderWeapons(); renderDetail();
-  renderBoard(); renderPanels(); renderLog();
+  renderTower(); renderBoard(); renderPanels(); renderLog();
 }
 
 function renderStats(){
@@ -205,10 +205,22 @@ function renderPanels(){
   var plan = state.stagePlan || {};
   if (prep){
     var lines = {elder:'旧神', covenant:'新神', abyss:'深渊'};
-    msg.innerHTML = '<b>第 ' + (state.stage || state.wave) + ' 关 · 备战</b>｜敌方 ' + (plan.level || 1) +
+    msg.innerHTML = '<b>第 ' + (state.stage || state.wave) + ' 关 · ' + (plan.nodeName || '备战') +
+      '</b>｜敌方 ' + (plan.level || 1) +
       ' 级 · ' + (plan.star || 1) + '★ × ' + (plan.count || 2) +
       '（' + ((plan.lines || []).map(function(l){ return lines[l] || l; }).join('/') || '旧神') + '）' +
-      (plan.boss ? ' · 首领关' : '') + '｜拖动布阵，三合一升星后开战。';
+      (plan.boss ? ' · 首领关' : '') + (plan.ambush ? ' · <b>敌方先手</b>' : '') +
+      (plan.elite ? ' · 精英强化' : '') + '｜拖动布阵，三合一升星后开战。';
+  }
+  else if (state.phase === 'map'){
+    msg.innerHTML = '<b>选择下一条路线</b>｜点击上方爬塔图中绿色闪烁的节点（第 ' +
+      ((state.stage || state.wave) + 1) + ' 关），可沿交叉路线换道；奇遇 / 突袭 / 休整 / 精英会改变后续难度。';
+  }
+  else if (state.phase === 'event'){
+    msg.innerHTML = '<b>奇遇 · ' + (state.encounter ? state.encounter.name : '') + '</b>｜在棋盘浮层中选择一项结果，结算后回到地图。';
+  }
+  else if (state.phase === 'defeat'){
+    msg.innerHTML = '<b>第 ' + (state.stage || state.wave) + ' 关战败结算</b>｜点「重整旗鼓 · 再战本关」重复挑战，或重新开始一局新爬塔。';
   }
   else if (state.phase === 'reward'){
     msg.innerHTML = '<b>关卡奖励 · 武器三选一</b>｜已通过第 ' + (state.reward ? state.reward.stage : '?') +
@@ -231,6 +243,74 @@ function renderPanels(){
     : (state.choice === 'des' ? '已选择亵渎：攻击 +18%，战后腐化 +1。'
       : state.choice === 'pray' ? '已选择祈祷：生命 +8%，战后腐化 -1。'
       : '不选则无加成。腐化满 3 触发反噬，并解锁深渊棋子。');
+}
+
+/* ------------------------------------------------------- 爬塔路线图（左→右） */
+var NODE_LEGEND = [
+  ['battle','战斗','#93a6b1'], ['elite','精英','#e0c884'], ['ambush','突袭','#e08b81'],
+  ['event','奇遇','#8fb98d'], ['rest','休整','#7fc59b'], ['boss','首领','#d7b46a']
+];
+function mapPos(n, lanes, cols){
+  return { x: 4 + (n.col - 1) / Math.max(1, cols - 1) * 92,
+           y: 14 + n.lane / Math.max(1, lanes - 1) * 64 };
+}
+function renderTower(){
+  var t = state.tower;
+  if (!t) return;
+  var c = state.constants, lanes = c.mapLanes || 4, cols = c.mapCols || 12;
+  var map = $('towerMap'); map.innerHTML = '';
+  var pos = {};
+  t.nodes.forEach(function(n){ pos[n.id] = mapPos(n, lanes, cols); });
+  for (var l = 0; l < lanes; l++){
+    var lane = document.createElement('div'); lane.className = 'maplane';
+    lane.style.top = mapPos({lane:l}, lanes, cols).y + '%';
+    map.appendChild(lane);
+  }
+  var taken = {}, byId = {};
+  t.nodes.forEach(function(n){ byId[n.id] = n; });
+  for (var k = 0; k + 1 < t.path.length; k++) taken[t.path[k] + '>' + t.path[k + 1]] = 1;
+  var svg = '<svg viewBox="0 0 1000 210" preserveAspectRatio="none" width="100%" height="100%">';
+  t.edges.forEach(function(e){
+    var a = pos[e.from], b = pos[e.to];
+    if (!a || !b) return;
+    var x1 = a.x * 10, y1 = a.y * 2.1, x2 = b.x * 10, y2 = b.y * 2.1, mx = (x1 + x2) / 2;
+    var cross = byId[e.from] && byId[e.to] && byId[e.from].lane !== byId[e.to].lane;
+    var cls = taken[e.from + '>' + e.to] ? 'taken'
+      : (e.from === t.current && t.available.indexOf(e.to) >= 0 ? 'open' : (cross ? 'cross' : ''));
+    svg += '<path class="' + cls + '" d="M' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+      ' C' + mx.toFixed(1) + ' ' + y1.toFixed(1) + ',' + mx.toFixed(1) + ' ' + y2.toFixed(1) +
+      ',' + x2.toFixed(1) + ' ' + y2.toFixed(1) + '"/>';
+  });
+  svg += '</svg>';
+  var lines = document.createElement('div'); lines.className = 'maplines';
+  lines.innerHTML = svg; map.appendChild(lines);
+  t.nodes.forEach(function(n){
+    var d = document.createElement('div');
+    d.className = 'mnode ' + n.status + ' type-' + n.type + (n.weapon ? ' weapon' : '');
+    var p = pos[n.id];
+    d.style.left = p.x + '%'; d.style.top = p.y + '%';
+    d.dataset.node = n.id;
+    d.title = '第 ' + n.col + ' 关 · ' + n.name + (n.weapon ? '（通关后武器三选一）' : '') + '｜' + n.desc;
+    var ic = document.createElement('span'); ic.textContent = n.icon; d.appendChild(ic);
+    var cn = document.createElement('span'); cn.className = 'colno'; cn.textContent = n.col; d.appendChild(cn);
+    if (n.status === 'available'){
+      d.addEventListener('click', function(){ post('/api/enternode', {room:ROOM, nodeId:n.id}); });
+    }
+    map.appendChild(d);
+  });
+  $('towerTag').textContent = '第 ' + (state.stage || state.wave) + ' / ' + cols + ' 关 · ' + lanes + ' 条交叉路线';
+  var lg = $('towerLegend'); lg.innerHTML = '';
+  NODE_LEGEND.forEach(function(it){
+    var sp = document.createElement('span');
+    sp.innerHTML = '<i style="background:' + it[2] + '"></i>' + it[1];
+    lg.appendChild(sp);
+  });
+  var hint = '路线从左往右推进，共 ' + cols + ' 关、' + lanes + ' 条相互交叉的路线；' +
+    '金框节点为当前位置，绿色闪烁节点为下一步可选（可换道交叉），★ 表示该关通过后有武器三选一。';
+  if (state.phase === 'map') hint = '<b>请选择下一条路线</b>：点击绿色闪烁节点继续爬塔，不同类型节点触发战斗 / 奇遇 / 突然袭击 / 休整。';
+  if (state.phase === 'event') hint = '<b>奇遇中</b>：在棋盘上的浮层选择一项结果，随后会回到地图继续选路。';
+  if (state.phase === 'defeat') hint = '<b>本关战败</b>：查看战败结算后可重整旗鼓重复挑战，关卡不会推进。';
+  $('towerHint').innerHTML = hint;
 }
 
 /* ----------------------------------------------------------------- board */
@@ -277,17 +357,88 @@ function renderBoard(){
     board.appendChild(tag);
   }
   if (state.phase === 'reward') renderReward(board);
-  if (state.phase === 'over'){
-    var ov = document.createElement('div'); ov.className = 'overlay';
-    var h = document.createElement('h3'); h.textContent = state.result === 'win' ? '试炼终局 · 通关' : '诸神弃你而去';
-    var p = document.createElement('p'); p.textContent = state.result === 'win'
-      ? ('通关 ' + (state.constants.stageCount || 12) + ' 关，剩余生命 ' + state.life +
-         '，武器 ' + (state.weaponTier || 0) + ' 阶')
-      : ('止步第 ' + ((state.stage || state.wave)) + ' 关 · 武器 ' + (state.weaponTier || 0) + ' 阶');
-    var b = document.createElement('button'); b.className = 'btn'; b.textContent = '再来一局（新随机挑战）';
-    b.addEventListener('click', function(){ post('/api/new', {room:ROOM}); });
-    ov.appendChild(h); ov.appendChild(p); ov.appendChild(b); board.appendChild(ov);
-  }
+  if (state.phase === 'event') renderEvent(board);
+  if (state.phase === 'defeat') renderDefeat(board);
+  if (state.phase === 'over') renderOver(board);
+}
+function statRow(items){
+  var row = document.createElement('div'); row.className = 'dstats';
+  items.forEach(function(it){
+    var d = document.createElement('div');
+    var k = document.createElement('div'); k.className = 'k'; k.textContent = it[0];
+    var v = document.createElement('div'); v.className = 'v' + (it[2] ? ' ' + it[2] : ''); v.textContent = it[1];
+    d.appendChild(k); d.appendChild(v); row.appendChild(d);
+  });
+  return row;
+}
+function overlayHead(title, cls){
+  var ov = document.createElement('div'); ov.className = 'overlay' + (cls ? ' ' + cls : '');
+  var h = document.createElement('h3'); h.textContent = title; ov.appendChild(h);
+  return ov;
+}
+function overlayBtn(label, path, body){
+  var b = document.createElement('button'); b.className = 'btn'; b.textContent = label;
+  b.addEventListener('click', function(){ post(path, body || {room:ROOM}); });
+  return b;
+}
+function renderEvent(board){
+  var e = state.encounter;
+  if (!e) return;
+  var ov = overlayHead('奇遇 · ' + e.name, 'event');
+  var p = document.createElement('p'); p.className = 'etext'; p.textContent = e.text;
+  ov.appendChild(p);
+  var row = document.createElement('div'); row.className = 'wrow';
+  (e.options || []).forEach(function(o, i){
+    var d = document.createElement('div'); d.className = 'ecard'; d.dataset.index = i;
+    d.innerHTML = '<div class="en">' + o.label + '</div>' +
+      '<div class="ed">' + o.desc + '</div><div class="ep">点击选择 →</div>';
+    d.addEventListener('click', function(){ post('/api/pickevent', {room:ROOM, index:i}); });
+    row.appendChild(d);
+  });
+  ov.appendChild(row);
+  var tip = document.createElement('p'); tip.textContent = '第 ' + e.stage + ' 关奇遇 · 选择后立即结算并回到爬塔图。';
+  ov.appendChild(tip);
+  board.appendChild(ov);
+}
+function renderDefeat(board){
+  var d = state.defeat || {};
+  var ov = overlayHead('战败 · 第 ' + d.stage + ' 关', 'defeat');
+  var why = document.createElement('p'); why.className = 'why';
+  why.textContent = '【' + (d.node || '试炼') + '】' + (d.reasonText || '我方全员倒下');
+  ov.appendChild(why);
+  ov.appendChild(statRow([
+    ['战斗回合', d.round || 0], ['我方存活', d.mineAlive || 0, 'bad'], ['敌方存活', d.enemyAlive || 0],
+    ['生命', '-1（余 ' + d.life + '）', 'bad'], ['金币补偿', '+' + d.goldGain, 'good'],
+    ['当前武器', (d.weaponTier || 0) + ' 阶']
+  ]));
+  var tip = document.createElement('p');
+  tip.textContent = '关卡不推进：可调整阵容、升星或刷新商店后重复挑战本关；生命归零则本局结束。';
+  ov.appendChild(tip);
+  var row = document.createElement('div'); row.className = 'btnrow';
+  row.appendChild(overlayBtn('重整旗鼓 · 再战本关', '/api/continue'));
+  row.appendChild(overlayBtn('重新开始新爬塔', '/api/new'));
+  ov.appendChild(row);
+  board.appendChild(ov);
+}
+function renderOver(board){
+  var f = state.finale || {}, win = state.result === 'win';
+  var ov = overlayHead(win ? '试炼终局 · 通关' : '爬塔终止 · 战败', win ? '' : 'defeat');
+  var p = document.createElement('p');
+  p.textContent = win
+    ? '走通全部 ' + (state.constants.mapCols || 12) + ' 关，抵达塔顶。'
+    : '生命归零，本局挑战结束｜止步第 ' + (f.stage || state.stage || state.wave) + ' 关。';
+  ov.appendChild(p);
+  ov.appendChild(statRow([
+    ['通过节点', f.cleared || 0], ['武器阶', (f.weaponTier || 0) + ' / 5', 'good'],
+    ['剩余生命', f.life === undefined ? state.life : f.life, 'bad'],
+    ['战斗', f.battles || 0], ['奇遇', f.events || 0], ['休整', f.rests || 0]
+  ]));
+  var tip = document.createElement('p');
+  tip.textContent = '本局种子 ' + (f.seed || state.seed || '—') +
+    (f.weapons && f.weapons.length ? '｜已获武器：' + f.weapons.join('、') : '｜尚未获得武器');
+  ov.appendChild(tip);
+  ov.appendChild(overlayBtn('再来一局（新随机爬塔）', '/api/new'));
+  board.appendChild(ov);
 }
 function renderReward(board){
   var r = state.reward;

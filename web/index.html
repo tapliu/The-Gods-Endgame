@@ -12,10 +12,18 @@
 <body>
 <div class="app">
   <header>
-    <div class="title"><h1>诸神残局</h1><span>THE GODS' ENDGAME · 单机肉鸽挑战 v0.3.1</span></div>
+    <div class="title"><h1>诸神残局</h1><span>THE GODS' ENDGAME · 肉鸽爬塔 v0.4.0</span></div>
     <div class="stats" id="stats"></div>
     <button class="btn sm" id="newBtn" type="button">重新开始</button>
   </header>
+  <section class="towerpanel">
+    <div class="towerhead">
+      <h2>爬塔路线图 <span class="badge" id="towerTag">第 1 / 12 关</span></h2>
+      <div class="legend" id="towerLegend"></div>
+    </div>
+    <div class="mapscroll"><div class="towermap" id="towerMap"></div></div>
+    <p class="hint" id="towerHint"></p>
+  </section>
   <main>
     <section>
       <div class="board" id="board"></div>
@@ -70,9 +78,10 @@
       </div>
       <div class="panel">
         <h2>挑战规则速查</h2>
-        <p class="hint">12 关连续挑战 · 敌方等级/星级/数量/谱系按关增长，每 4 关有首领。<br>
-        <b>3 个同名同星升 1 星，最高 3★</b>（×1.8 / ×3.24）；每通过 2 关从对应阶武器中三选一，共 5 阶依次递增。<br>
-        过关 +5 金；失败扣 1 生命、+3 金重整，可重复挑战本关；生命归零结束，通关 12 关获胜。<br>
+        <p class="hint">12 关爬塔 · 4 条交叉路线从左往右 · 节点含战斗/精英/突然袭击/奇遇/休整/首领。<br>
+        敌方等级/星级/数量/谱系按关增长，每 4 关有首领。<br>
+        <b>3 个同名同星升 1 星，最高 3★</b>（×1.8 / ×3.24）；每完成 2 列从对应阶武器中三选一，共 5 阶依次递增。<br>
+        过关 +5 金；战败弹结算、-1 生命 +3 金重整，可重复挑战本关；生命归零结束，通过第 12 关获胜。<br>
         8×8 棋盘 · 左 4 列布阵 · 移动力 2 · 曼哈顿射程 · 每关 18 回合上限。<br>
         规则与状态由本地服务端权威计算，界面只提交操作。</p>
       </div>

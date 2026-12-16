@@ -9,7 +9,7 @@ from server.game import Game, CONFIG, md  # noqa: E402
 
 def snapshot_check(g):
     s = g.snapshot()
-    assert s["phase"] in ("prep", "battle", "reward", "over"), s["phase"]
+    assert s["phase"] in ("prep", "battle", "map", "event", "reward", "defeat", "over"), s["phase"]
     assert len(s["board"]) <= 16
     if s["phase"] == "battle" and s["selected"] is None:
         assert s["legalMoves"] == [] and s["legalTargets"] == []
@@ -32,10 +32,22 @@ assert len(g.on_board()) <= CONFIG["maxDeploy"]
 
 skill_used = defend_used = 0
 guard_wave = 0
-while g.state["phase"] != "over" and guard_wave < 40:
-    if g.state["phase"] == "reward":
+while g.state["phase"] != "over" and guard_wave < 120:
+    p = g.state["phase"]
+    if p == "reward":
         g.pick_weapon(0)
         continue
+    if p == "map":                       # 爬塔图选下一节点
+        assert g.state["tower"]["available"], "地图应有可达节点"
+        assert g.enter_node(g.state["tower"]["available"][0])
+        continue
+    if p == "event":
+        assert g.pick_event(0)
+        continue
+    if p == "defeat":
+        assert g.continue_after_defeat()
+        continue
+    assert p == "prep", "意外阶段 " + p
     wave = g.state["wave"]
     for i in range(3):
         g.buy(i)

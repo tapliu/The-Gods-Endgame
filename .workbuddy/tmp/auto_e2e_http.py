@@ -58,13 +58,31 @@ while s["auto"] and time.time() < deadline:
             changed = msg["data"]["battle"]["autoDone"]
         s = msg["data"]
 assert steps > 3 and changed > 0, "后台托管未逐步推进 " + str((steps, changed))
-assert s["auto"] is False and s["phase"] in ("prep", "reward", "over"), (s["auto"], s["phase"])
+assert s["auto"] is False and s["phase"] in ("prep", "map", "event", "reward", "defeat", "over"), (s["auto"], s["phase"])
 assert any("托管自动关闭" in t for t in get()["logs"]), "缺少托管结束日志"
 print("AUTO HTTP OK · broadcasts", steps, "phase", s["phase"], "life", s["life"])
 
-# 中途取消托管并手动接管
-if s["phase"] == "reward":
-    req("/api/pickweapon", {"room": ROOM, "index": 0})
+# 中途取消托管并手动接管（先把爬塔图/奇遇/结算阶段推进到备战）
+def to_prep():
+    cur = get()
+    for _ in range(30):
+        p = cur["phase"]
+        if p == "prep":
+            return cur
+        if p == "reward":
+            cur = req("/api/pickweapon", {"room": ROOM, "index": 0})
+        elif p == "map":
+            cur = req("/api/enternode", {"room": ROOM, "nodeId": cur["tower"]["available"][0]})
+        elif p == "event":
+            cur = req("/api/pickevent", {"room": ROOM, "index": 0})
+        elif p == "defeat":
+            cur = req("/api/continue", {"room": ROOM})
+        else:
+            raise AssertionError("无法推进到备战：" + p)
+    raise AssertionError("to_prep 未收敛")
+
+
+to_prep()
 prep()
 s = req("/api/start", {"room": ROOM})
 assert s["phase"] == "battle"

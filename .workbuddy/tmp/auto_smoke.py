@@ -76,7 +76,8 @@ g2 = Game(seed=20261216)
 prepare(g2)
 ck(g2.toggle_auto(True) is True, "开启托管失败")
 steps = drive(g2)
-ck(g2.state["phase"] in ("prep", "reward", "over"), "托管结束后阶段异常 " + g2.state["phase"])
+ck(g2.state["phase"] in ("prep", "map", "event", "reward", "defeat", "over"),
+   "托管结束后阶段异常 " + g2.state["phase"])
 ck(g2.state["auto"] is False, "战斗结束应自动关闭托管")
 ck(g2.battle is None, "战斗结束后 battle 应清空")
 ck(any("托管自动关闭" in t for t in g2.state["logs"]), "缺少托管结束日志")
@@ -106,11 +107,23 @@ def whole_run(seed):
     x = Game(seed=seed)
     total = 0
     guard = 0
-    while x.state["phase"] != "over" and guard < 40:
+    while x.state["phase"] != "over" and guard < 160:
         guard += 1
-        if x.state["phase"] == "reward":
-            ck(x.pick_weapon(0) is True or x.state["phase"] == "prep", "奖励选择失败")
+        p = x.state["phase"]
+        if p == "reward":
+            ck(x.pick_weapon(0) is True or x.state["phase"] == "map", "奖励选择失败")
             continue
+        if p == "map":
+            ck(bool(x.state["tower"]["available"]), "地图应有可达节点")
+            ck(x.enter_node(x.state["tower"]["available"][0]), "进入节点失败")
+            continue
+        if p == "event":
+            ck(x.pick_event(0), "奇遇结算失败")
+            continue
+        if p == "defeat":
+            ck(x.continue_after_defeat(), "战败后重整失败")
+            continue
+        ck(p == "prep", "整局托管意外阶段 " + p)
         for i in range(3):
             x.buy(i)
         x.auto_place()
@@ -119,7 +132,8 @@ def whole_run(seed):
         ck(x.toggle_auto(True), "开启托管失败 stage " + str(x.state["wave"]))
         total += drive(x)
         ck(x.state["auto"] is False, "关卡结束后 auto 未复位")
-        ck(x.state["phase"] in ("prep", "reward", "over"), "关卡结束后阶段异常")
+        ck(x.state["phase"] in ("prep", "map", "event", "reward", "defeat", "over"),
+           "关卡结束后阶段异常")
         ck(x.snapshot()["phase"] == x.state["phase"], "快照阶段与内部状态不一致")
     ck(x.state["result"] in ("win", "lose"), "整局未分胜负")
     return x, total

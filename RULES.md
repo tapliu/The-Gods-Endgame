@@ -14,11 +14,11 @@
 - 主运行产物是 **`server/` + `web/`** 的前后端系统：后端 FastAPI 权威状态，前端原生 HTML/CSS/JS 只渲染与提交操作。
 - 启动：项目根目录双击 `run.bat`，浏览器访问 `http://127.0.0.1:8000`。依赖见 `requirements.txt`，全部装在项目 `.venv`，不用全局 Python。
 - `game-design/mvp/index.html` 是 v2 纯前端旧版，`index.v1-auto-battle.backup.html` 是 v1 备份；两者不参与主运行，仅供回退对照。
-- 所有数值集中在 `server/game.py` 的 `CONFIG`（关卡成长 `CONFIG.stage`、武器 `CONFIG.weapons`、经济 `CONFIG.econ`）；调平衡只动数字，不动逻辑。
+- 所有数值集中在 `server/game.py` 的 `CONFIG`（关卡成长 `CONFIG.stage`、武器 `CONFIG.weapons`、经济 `CONFIG.econ`、爬塔图 `CONFIG.map` 与节点 `CONFIG.node`、奇遇池 `EVENTS`）；调平衡只动数字，不动逻辑。
 - 单机肉鸽每局随机种子（`Game(seed=...)` 可复现），种子显示在快照与页脚；随机全部由服务端生成。
 - 前端不持有权威状态；任何玩法规则变更必须改服务端，禁止在前端补丁。
 - WebSocket 房间 `/ws/{room}` 已实现广播，但当前仍是单人 PvE；多人接入只在 `GameManager` / `Game.players` / 操作事件的玩家字段上扩展，不要重做状态层。
-- 验证方式：`py_compile` + `node --check` + `.workbuddy/tmp/python_smoke.py`（整局模拟）+ `e2e_http.py`（REST）+ `e2e_ws.py`（广播）+ `frontend_smoke.js`（首屏渲染）；3D 另需 GLB 解析/贴图字节校验与 Chrome 无头渲染截图；浏览器界面仍需人工试玩确认，不可用模拟结果代替。
+- 验证方式：`py_compile` + `node --check` + `.workbuddy/tmp/python_smoke.py`（整局模拟）+ `roguelike_smoke.py` / `tower_smoke.py` / `auto_smoke.py`（核心断言）+ `e2e_http.py` / `e2e_ws.py` / `tower_e2e_http.py`（REST 与广播）+ 6 项 `*_frontend_smoke.js`（DOM 桩）；3D 另需 GLB 解析/贴图字节校验与 Chrome 无头渲染截图；浏览器界面仍需人工试玩确认，不可用模拟结果代替。
 - 3D 模型由 `tools/gen_models.py` 程序化生成（原创低多边形几何拼装，固定种子可复现，三角数硬上限 200），运行时只读 `web/models/*.glb`；Three.js 与 `GLTFLoader`/`SkeletonUtils` 本地化于 `web/vendor/`，禁止引入 CDN 或版权美术。
 
 ## 内容与题材边界
@@ -34,7 +34,7 @@
 | --- | --- |
 | 名称 | 《诸神残局》 The Gods' Endgame |
 | 独有机制 | 信仰 / 亵渎（祈祷 +8% 生命、腐化 -1；亵渎 +18% 攻击、腐化 +1；满 3 反噬下场 -20% 生命） |
-| MVP 范围 | 单机肉鸽 PvE 一局（商店 + 布阵 + 羁绊 + 回合制战斗 + 12 关挑战 + 生命胜负） |
+| MVP 范围 | 单机肉鸽 PvE 一局（横向爬塔图选路 + 节点事件 + 商店 + 布阵 + 羁绊 + 回合制战斗 + 12 关挑战 + 战败结算/终局战绩） |
 | v0.3 肉鸽 | 12 关连续挑战；3 个同名同星升星、最高 3★（×1.8 / ×3.24）；每过 2 关从对应阶武器中三选一，共 5 阶依次递增；敌方等级/星级/数量/谱系/首领按关卡成长；失败扣 1 生命重试本关 |
 | 羁绊维度 | 三系谱系：旧神 / 新神 / 深渊，2 件与 4 件两档 |
 | v2 棋盘 | 8×8，左 4 列己方 / 右 4 列敌方，金色中线；备战限左侧布阵，战斗可越中线 |
@@ -46,6 +46,9 @@
 | v0.2 建模 | low poly 卡通硬边（每模型 <200 三角）、PBR 基础色 + 粗糙度双贴图、三骨骼蒙皮（`Root/Torso/Head`）、骨骼驱动 idle/attack、GLB 内无背景/灯光/相机；渲染层用 `SkeletonUtils.clone` 复制独立骨架并逐实例克隆材质 |
 | v0.3 架构 | 保留 FastAPI 权威状态 + REST/WS 房间广播，但玩法为纯单机 PvE（无匹配、无对手玩家）；`/api/pickweapon` 为奖励阶段唯一入口 |
 | v0.3.1 托管 | 战斗中可开启「托管 · AI 接管」：服务端权威 AI 按 `CONFIG.auto.delay`（0.3 秒/步）逐步完成我方移动/攻击/技能/防御与回合切换，每步广播快照；随时可取消手动接管，战斗结束自动关闭，托管期间后端拒绝手动操作。`/api/auto`、`/api/autostep`；AI 集火可击杀/最低血、BFS 靠近、按血线放技能、残血防御，敌方 AI 不放主动技能 |
+| v0.4 爬塔图 | 12 列 × 4 条相互交叉路线，顺序从左往右；每列选 1 节点，相邻列允许 ±1 换道，全图节点从起点可达；节点为战斗 / 精英（+18% 强度 +1 敌）/ 突然袭击（敌方先手、我方开局 −8% 生命）/ 奇遇（6 种事件三选一）/ 篝火休整（+1 生命 +3 金）/ 首领；第 12 列必为战斗节点。武器奖励按「完成的列」触发，奇遇/休整也可完成列 |
+| v0.4 结算 | 单场战败进入 `defeat` 阶段并弹出**战败结算**（关卡/节点/回合/原因/敌我存活/扣生命/补偿），`/api/continue` 重整后重复挑战本关；生命归零或通关第 12 列进入 `over` 并给出**终局战绩**；`phase` 全集为 `prep / battle / map / event / reward / defeat / over` |
+| v0.4 API | `/api/enternode`（校验 map 阶段与可达性）、`/api/pickevent`、`/api/continue`；快照 `tower`（nodes/edges/current/available/path/stats）、`encounter`（奇遇，避开广播 `event` 字段）、`defeat`、`finale` |
 | 明确不做 | 装备栏/装备合成（武器为独立的 5 阶三选一 roguelike 奖励系统）、利息经济、人口等级、多人对战（当前）、主动技能面板（v3 技能为每单位一个冷却技）、地形与职业相克、**默认自动战斗**（托管为玩家主动开启的可选 AI 接管，不改变手动回合制本质）、整局自动跳过备战/奖励、无限模式 |
 
 ## 反馈与文档同步

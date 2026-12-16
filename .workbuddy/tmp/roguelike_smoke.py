@@ -74,15 +74,24 @@ g.buy(0)
 g.auto_place()
 g.end_battle(False)
 ck(g.state["wave"] == 1, "失败后关卡不能推进")
-ck(g.state["phase"] == "prep" and g.state["life"] == CONFIG["lifeStart"] - 1, "失败应进入备战并扣 1 生命")
+ck(g.state["phase"] == "defeat" and g.state["life"] == CONFIG["lifeStart"] - 1,
+   "失败应进入战败结算并扣 1 生命")
+ck(g.state["defeat"] and g.state["defeat"]["stage"] == 1 and g.state["defeat"]["lifeLost"] == 1,
+   "战败结算数据应完整")
+ck(g.start_battle() is False, "未确认战败结算不能开战")
 ck(g.state["gold"] == CONFIG["econ"]["startGold"] - CONFIG["econ"]["unitCost"] + CONFIG["econ"]["lossGold"],
    "失败应给重整金币")
-print("RETRY OK, life", g.state["life"], "gold", g.state["gold"])
+ck(g.continue_after_defeat() and g.state["phase"] == "prep", "重整旗鼓应回到本关备战")
+print("RETRY OK, life", g.state["life"], "gold", g.state["gold"], "defeat", g.state["defeat"] is None)
 
 # ---------------------------------------------------------------- 奖励阶段与武器效果
 g = Game(seed=11)
-g.end_battle(True)                 # 通过第 1 关
-ck(g.state["phase"] == "prep" and g.state["reward"] is None, "第 1 关不应给武器")
+g.end_battle(True)                 # 通过第 1 关 → 回到爬塔图
+ck(g.state["phase"] == "map" and g.state["reward"] is None, "第 1 关不应给武器，应回地图选路")
+ck(bool(g.state["tower"]["available"]), "通关后应有可达节点")
+ck(g.enter_node(g.state["tower"]["available"][0]), "应能进入第 2 关节点")
+if g.state["phase"] == "event":
+    g.pick_event(0)               # 奇遇/休整节点直接结算，关卡序号仍为 2
 g.end_battle(True)                 # 通过第 2 关
 ck(g.state["phase"] == "reward" and g.state["reward"]["tier"] == 1, "第 2 关后应给一阶武器")
 ck(len(g.state["reward"]["options"]) == 3, "奖励应三选一")
@@ -94,7 +103,7 @@ base.buy(0)
 base.auto_place()
 base.battle = base.build_fighters()
 atk0 = base.battle["fs"][0]["atk"]
-ck(g.pick_weapon(0) is True and g.state["phase"] == "prep", "选完武器应回到备战")
+ck(g.pick_weapon(0) is True and g.state["phase"] == "map", "选完武器应回到爬塔图选路")
 ck(len(g.state["weapons"]) == 1 and g.state["weapons"][0]["tier"] == 1, "武器阶数应从 1 开始")
 g.state["roster"] = list(base.state["roster"])
 g.state["board"] = list(base.state["board"])
@@ -118,6 +127,17 @@ def play(seed, weapon_pick):
             tiers.append(r["tier"])
             ck(r["tier"] == len(tiers), "武器阶数必须依次递增")
             ck(g.pick_weapon(weapon_pick(r)) is True, "选武器应成功")
+            continue
+        if s["phase"] == "map":
+            ck(bool(g.state["tower"]["available"]), "地图应有可达节点")
+            ck(g.enter_node(g.state["tower"]["available"][0]), "进入节点应成功")
+            continue
+        if s["phase"] == "event":
+            ck(g.pick_event(0), "奇遇选项应可结算")
+            continue
+        if s["phase"] == "defeat":
+            ck(g.state["defeat"] is not None, "战败应有结算数据")
+            ck(g.continue_after_defeat(), "重整旗鼓应成功")
             continue
         if s["phase"] == "prep":
             for i in range(3):

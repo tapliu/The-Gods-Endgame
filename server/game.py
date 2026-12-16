@@ -43,6 +43,18 @@ CONFIG: Dict[str, Any] = {
     "faith": {"prayHp": 0.08, "desAtk": 0.18, "corruptionLimit": 3, "backlashHp": -0.20},
     # 战斗托管：服务端按节奏逐步推进我方 AI，每步 = 一个单位的一整套动作
     "auto": {"delay": 0.30, "defendHp": 0.45, "moveBonus": 6},
+    # 横向爬塔图：12 列（左 → 右）× 4 条相互交叉的路线
+    "map": {"lanes": 4, "cols": 12, "cross": 0.55, "eventOptions": 3},
+    "node": {
+        "battle": {"name": "神魔试炼", "icon": "战", "desc": "常规战斗，敌方按关卡成长"},
+        "elite": {"name": "精英拦路", "icon": "精", "desc": "敌方强度 +18%，额外 1 名敌人"},
+        "ambush": {"name": "突然袭击", "icon": "袭", "desc": "敌方先手一轮，我方开局 -8% 生命"},
+        "event": {"name": "奇遇", "icon": "奇", "desc": "随机遭遇，二/三选一，收益与代价并存"},
+        "rest": {"name": "篝火休整", "icon": "息", "desc": "恢复 1 点生命并获得 3 金"},
+        "boss": {"name": "关底首领", "icon": "王", "desc": "首领关，敌方首领大幅强化"},
+    },
+    "restLife": 1, "restGold": 3,
+    "ambushHp": 0.92, "elitePower": 1.18,
     "lines": {
         "elder": {"name": "旧神 · 血誓", "short": "旧神"},
         "covenant": {"name": "新神 · 律法", "short": "新神"},
@@ -128,6 +140,41 @@ SKILL_INFO = {
 SELF_SKILLS = {"shield", "heal", "shieldAlly", "aura", "assassin"}
 WEAPON_MOD_KEYS = ("atk", "hp", "aps", "openShield", "range", "healOnHit", "killAps")
 
+# 奇遇事件池：effect 为服务端结算的效果字典，选项文本只做展示
+EVENTS = [
+    {"name": "荒野祭坛", "text": "残破的石坛上还残存着旧神的余温。要献上什么，又取走什么？", "options": [
+        {"label": "献上鲜血", "desc": "-1 生命，+8 金币", "effect": {"life": -1, "gold": 8}},
+        {"label": "静心祈祷", "desc": "+1 生命，腐化 -1", "effect": {"life": 1, "corruption": -1}},
+        {"label": "漠然离去", "desc": "+3 金币", "effect": {"gold": 3}},
+    ]},
+    {"name": "流浪铸匠", "text": "背负行囊的铸匠愿以一场交易换取歇脚的机会。", "options": [
+        {"label": "买下随行棋子", "desc": "-3 金币，随机获得 1 名 1★ 棋子", "effect": {"gold": -3, "unit": 1}},
+        {"label": "替他打磨兵刃", "desc": "+2 金币，免费刷新商店", "effect": {"gold": 2, "reroll": 1}},
+        {"label": "婉拒", "desc": "无事发生", "effect": {}},
+    ]},
+    {"name": "深渊低语", "text": "黑暗里有人许诺力量，只要付出一点点代价。", "options": [
+        {"label": "倾听低语", "desc": "腐化 +1，+6 金币", "effect": {"corruption": 1, "gold": 6}},
+        {"label": "借取余烬", "desc": "-1 生命，随机 1 名 1★ 棋子", "effect": {"life": -1, "unit": 1}},
+        {"label": "封住双耳", "desc": "腐化 -1", "effect": {"corruption": -1}},
+    ]},
+    {"name": "遗落的军械库", "text": "门锁早已锈蚀，里面还堆着上一位挑战者的补给。", "options": [
+        {"label": "搬空补给", "desc": "+5 金币", "effect": {"gold": 5}},
+        {"label": "寻找同伴", "desc": "随机获得 2 名 1★ 棋子", "effect": {"unit": 2}},
+        {"label": "就地歇息", "desc": "+1 生命", "effect": {"life": 1}},
+    ]},
+    {"name": "赌命商队", "text": "商队用一枚骰子决定你的收益，规则由他们说了算。", "options": [
+        {"label": "押上全部", "desc": "-1 生命，+9 金币", "effect": {"life": -1, "gold": 9}},
+        {"label": "小赌怡情", "desc": "+2 金币", "effect": {"gold": 2}},
+        {"label": "看破骗局", "desc": "+4 金币，腐化 -1", "effect": {"gold": 4, "corruption": -1}},
+    ]},
+    {"name": "星陨之夜", "text": "三枚星屑落入掌心，只能握住其中一枚。", "options": [
+        {"label": "赤色星屑", "desc": "随机 1 名 1★ 棋子", "effect": {"unit": 1}},
+        {"label": "金色星屑", "desc": "+6 金币", "effect": {"gold": 6}},
+        {"label": "苍白星屑", "desc": "+1 生命，腐化 -1", "effect": {"life": 1, "corruption": -1}},
+    ]},
+]
+BATTLE_NODES = {"battle", "elite", "ambush", "boss"}
+
 
 # ---------------------------------------------------------------- helpers
 def stage_plan(stage: int) -> Dict[str, Any]:
@@ -144,6 +191,95 @@ def stage_plan(stage: int) -> Dict[str, Any]:
         "cohesion": round(1 + c["cohesionPerStage"] * (stage - 1), 3),
         "boss": stage % c["bossEvery"] == 0,
     }
+
+
+def generate_tower(rng: random.Random) -> Dict[str, Any]:
+    """生成从左到右的爬塔图：cols 列 × lanes 条路线，相邻列允许 ±1 换道（相互交叉）。
+
+    直行边保证每个节点都有出边与入边；交叉边按 CONFIG.map.cross 追加，
+    因此任意列都可从起点沿路径抵达，且路线在图上自然交织。
+    """
+    c = CONFIG["map"]
+    lanes, cols = c["lanes"], min(c["cols"], CONFIG["stageCount"])
+    nodes: List[Dict[str, Any]] = []
+    for col in range(1, cols + 1):
+        if col % 4 == 0:                       # 首领列
+            types = ["boss", "battle"]
+        else:
+            types = ["battle"]
+            types.append("ambush" if col % 3 == 0 else "battle")
+            if col % 2 == 0:
+                types.append("event")          # 偶数列必有奇遇
+            else:
+                types.append("rest" if col % 3 == 1 and col > 1 else "battle")
+        # 终局列必须是战斗节点，不能靠休整/奇遇绕过最终首领
+        fill = ["battle", "elite", "ambush"] if col == cols else ["battle", "elite", "event", "rest"]
+        while len(types) < lanes:
+            t = fill[rng.randrange(len(fill))]
+            if t in ("event", "rest") and types.count(t) >= 1:
+                continue
+            types.append(t)
+        rng.shuffle(types)
+        for lane in range(lanes):
+            t = types[lane]
+            nodes.append({
+                "id": "n{}-{}".format(col, lane), "col": col, "lane": lane, "type": t,
+                "name": CONFIG["node"][t]["name"], "icon": CONFIG["node"][t]["icon"],
+                "desc": CONFIG["node"][t]["desc"],
+                "weapon": col % CONFIG["weaponEvery"] == 0 and col < cols,
+                "status": "locked",           # locked | available | current | cleared
+            })
+    edges: List[Dict[str, str]] = []
+    for col in range(1, cols):
+        crossed = False
+        for lane in range(lanes):
+            a = "n{}-{}".format(col, lane)
+            edges.append({"from": a, "to": "n{}-{}".format(col + 1, lane)})
+            for d in (-1, 1):
+                l2 = lane + d
+                if 0 <= l2 < lanes and rng.random() < c["cross"]:
+                    edges.append({"from": a, "to": "n{}-{}".format(col + 1, l2)})
+                    crossed = True
+        if not crossed:  # 保证每两列之间至少有一条换道交叉边
+            l2 = rng.randrange(lanes - 1)
+            edges.append({"from": "n{}-{}".format(col, l2 + 1),
+                          "to": "n{}-{}".format(col + 1, l2)})
+    start = "n1-{}".format(lanes // 2)
+    by_id = {n["id"]: n for n in nodes}
+    # 补齐可达性：从起点按列补全边，确保每条路线的每个节点都真的能被选到
+    reachable = {start}
+    queue = [start]
+    while queue:
+        cur = queue.pop(0)
+        for e in edges:
+            if e["from"] == cur and e["to"] not in reachable:
+                reachable.add(e["to"])
+                queue.append(e["to"])
+    for col in range(2, cols + 1):
+        for lane in range(lanes):
+            z = "n{}-{}".format(col, lane)
+            if z in reachable:
+                continue
+            cand = [a for a in reachable if by_id[a]["col"] == col - 1]
+            if not cand:
+                continue
+            a = min(cand, key=lambda x: abs(by_id[x]["lane"] - lane))
+            if abs(by_id[a]["lane"] - lane) <= 1:
+                edges.append({"from": a, "to": z})
+                reachable.add(z)
+    # 第 1 关固定为普通战斗起点，保证开局即可买棋子布阵
+    st = by_id[start]
+    st.update({"type": "battle", "name": CONFIG["node"]["battle"]["name"],
+               "icon": CONFIG["node"]["battle"]["icon"], "desc": CONFIG["node"]["battle"]["desc"],
+               "status": "current"})
+    return {"nodes": nodes, "edges": edges, "current": start, "available": [],
+            "path": [start], "stats": {"battles": 0, "events": 0, "rests": 0}}
+
+
+def make_event(rng: random.Random, stage: int, node_id: str) -> Dict[str, Any]:
+    e = dict(EVENTS[rng.randrange(len(EVENTS))])
+    return {"name": e["name"], "text": e["text"], "stage": stage, "node": node_id,
+            "options": [dict(o, effect=dict(o["effect"])) for o in e["options"][:CONFIG["map"]["eventOptions"]]]}
 
 
 def empty_weapon_mods() -> Dict[str, float]:
@@ -184,20 +320,29 @@ class Game:
 
     def reset(self) -> None:
         self.rng = random.Random(self.seed)
+        # 地图用独立随机流：同一 seed 下商店/敌方编成序列保持可复现
+        self.map_rng = random.Random(self.seed ^ 0x5EED1234)
         self.uid_seq = 1
         self.fid_seq = 1
         self.ai_driving = False        # 托管推进中：允许 AI 内部调用玩家动作接口
+        tower = generate_tower(self.map_rng)
+        start = self.node_in(tower, tower["current"])
         self.state: Dict[str, Any] = {
             "wave": 1,                 # 内部沿用 wave 作为关卡序号，快照同时给出 stage
             "auto": False,             # 战斗托管开关（仅 battle 阶段可开）
             "gold": CONFIG["econ"]["startGold"],
             "life": CONFIG["lifeStart"],
-            "phase": "prep",           # prep | battle | reward | over
+            "phase": "prep",           # prep | battle | map | event | reward | defeat | over
             "roster": [],
             "board": [None] * (CONFIG["boardCols"] * CONFIG["boardRows"]),
             "shop": [],
             "weapons": [],             # 已获得的 5 阶武器（每阶最多 1 件）
             "reward": None,            # 待选武器三选一
+            "tower": tower,            # 横向爬塔图（节点/交叉边/当前位置/可选节点）
+            "node": dict(start),       # 当前所在节点
+            "encounter": None,         # 奇遇抉择（广播字段 event 由 publish 写入，避免重名）
+            "defeat": None,            # 单场战败结算
+            "finale": None,            # 全局结算战绩
             "corruption": 0,
             "choice": None,
             "unlockedAbyss": False,
@@ -207,7 +352,9 @@ class Game:
             "sel": None,
         }
         self.battle: Optional[Dict[str, Any]] = None
-        self.log("挑战第 1 关｜敌方 1 级 · 1★ × 2。买棋子、拖到左侧 4 列布阵后开始战斗。")
+        self.log("爬塔开始｜第 1 关【" + start["name"] + "】：敌方 1 级 · 1★ × 2。买棋子、拖到左侧 4 列布阵后开战。")
+        self.log("地图从左往右共 " + str(CONFIG["map"]["cols"]) + " 关、" + str(CONFIG["map"]["lanes"]) +
+                 " 条相互交叉的路线；通关一关后在图上选择下一节点。")
         self.roll_shop()
 
     # ---------------------------------------------------------- log / rng
@@ -370,8 +517,171 @@ class Game:
         s["weapons"].append(w)
         self.log("获得武器【" + CONFIG["weaponTierNames"][w["tier"] - 1] + " · " + w["name"] + "】：" + w["desc"])
         s["reward"] = None
+        s["phase"] = "map"
+        self.refresh_available()
+        self.log("已装备【" + w["name"] + "】：回到爬塔图选择下一条路线。")
+        return True
+
+    # --------------------------------------------- 爬塔图 / 路线 / 节点事件
+    @staticmethod
+    def node_in(tower: Dict[str, Any], node_id: Optional[str]) -> Optional[Dict[str, Any]]:
+        return next((n for n in tower["nodes"] if n["id"] == node_id), None)
+
+    def node_by_id(self, node_id: Optional[str]) -> Optional[Dict[str, Any]]:
+        return self.node_in(self.state["tower"], node_id)
+
+    def current_node(self) -> Dict[str, Any]:
+        return self.node_by_id(self.state["tower"]["current"]) or {}
+
+    def reset_node_status(self) -> None:
+        """进入节点后收起所有可选项，并把同列/历史列未走的节点标为错过。"""
+        t = self.state["tower"]
+        col = self.current_node()["col"]
+        for n in t["nodes"]:
+            if n["status"] == "cleared" or n["id"] == t["current"]:
+                continue
+            n["status"] = "missed" if n["col"] <= col else "locked"
+        t["available"] = []
+
+    def refresh_available(self) -> None:
+        t = self.state["tower"]
+        col = self.current_node()["col"]
+        ids = list(dict.fromkeys(e["to"] for e in t["edges"] if e["from"] == t["current"]))
+        t["available"] = ids if col < CONFIG["map"]["cols"] else []
+        for n in t["nodes"]:
+            if n["status"] == "cleared" or n["id"] == t["current"]:
+                continue
+            if n["col"] < col:
+                n["status"] = "missed"
+            elif n["id"] in t["available"]:
+                n["status"] = "available"
+            else:
+                n["status"] = "locked"
+
+    def finish_run(self, result: str) -> None:
+        s = self.state
+        s["result"], s["phase"] = result, "over"
+        st = s["tower"]["stats"]
+        s["finale"] = {
+            "result": result, "stage": s["wave"],
+            "cleared": sum(1 for n in s["tower"]["nodes"] if n["status"] == "cleared"),
+            "weaponTier": len(s["weapons"]), "weapons": [w["name"] for w in s["weapons"]],
+            "life": s["life"], "gold": s["gold"], "seed": self.seed,
+            "battles": st["battles"], "events": st["events"], "rests": st["rests"],
+        }
+        self.log(("试炼终局：通关全部 " + str(CONFIG["map"]["cols"]) + " 关，剩余生命 " + str(s["life"]) + "。")
+                 if result == "win" else
+                 ("生命归零，本局挑战结束｜止步第 " + str(s["wave"]) + " 关。"))
+
+    def complete_node(self) -> None:
+        """节点完成：标记通过、刷新可选路线；按完成的列触发武器三选一或回到地图。
+
+        奖励按「列」而非「战斗胜利」触发，因此走奇遇/休整路线也不会错过 5 阶武器。
+        """
+        s, t = self.state, self.state["tower"]
+        n = self.current_node()
+        if n["status"] == "cleared":     # 幂等：武器选择等路径可能重复进入
+            self.refresh_available()
+            return
+        n["status"] = "cleared"
+        s["node"] = dict(n)
+        col = n["col"]
+        self.refresh_available()
+        s["encounter"] = None
+        self.log("节点【" + n["name"] + "】完成（第 " + str(col) + " 关）。")
+        if col >= CONFIG["map"]["cols"]:
+            self.finish_run("win")
+            return
+        tier = col // CONFIG["weaponEvery"]
+        if (col % CONFIG["weaponEvery"] == 0 and tier <= CONFIG["weaponTiers"]
+                and tier == len(s["weapons"]) + 1):
+            self.offer_reward(tier, col)
+        else:
+            s["phase"] = "map"
+            self.log("在爬塔图上选择下一条路线（可换道交叉）。")
+
+    def enter_node(self, node_id: str) -> bool:
+        """从地图选择下一列的可达节点；按类型进入备战 / 奇遇 / 休整。"""
+        s, t = self.state, self.state["tower"]
+        if s["phase"] != "map" or node_id not in t["available"]:
+            return False
+        n = self.node_by_id(node_id)
+        if not n or n["col"] != self.current_node()["col"] + 1:
+            return False
+        t["current"], t["path"] = node_id, t["path"] + [node_id]
+        n["status"] = "current"
+        s["node"] = dict(n)
+        s["wave"] = n["col"]
+        s["sel"] = None
+        self.reset_node_status()
+        self.log("进入第 " + str(n["col"]) + " 关【" + n["name"] + "】：" + n["desc"] + "。")
+        if n["type"] == "event":
+            s["phase"] = "event"
+            s["encounter"] = make_event(self.map_rng, n["col"], node_id)
+            t["stats"]["events"] += 1
+            self.log("奇遇【" + s["encounter"]["name"] + "】：" + s["encounter"]["text"])
+        elif n["type"] == "rest":
+            s["life"] = min(CONFIG["lifeStart"], s["life"] + CONFIG["restLife"])
+            s["gold"] += CONFIG["restGold"]
+            t["stats"]["rests"] += 1
+            self.roll_shop()
+            self.log("篝火休整：生命 +" + str(CONFIG["restLife"]) + "（现 " + str(s["life"]) +
+                     "），金币 +" + str(CONFIG["restGold"]) + "，商店免费刷新。")
+            self.complete_node()
+        else:
+            s["phase"] = "prep"
+            t["stats"]["battles"] += 1
+            self.roll_shop()
+        return True
+
+    def pick_event(self, i: int) -> bool:
+        s = self.state
+        if s["phase"] != "event" or not s["encounter"]:
+            return False
+        opts = s["encounter"]["options"]
+        if i < 0 or i >= len(opts):
+            return False
+        o, e = opts[i], opts[i]["effect"]
+        parts = []
+        if e.get("gold"):
+            s["gold"] = max(0, s["gold"] + e["gold"])
+            parts.append("金币 " + ("+" if e["gold"] > 0 else "") + str(e["gold"]))
+        if e.get("life"):
+            s["life"] = min(CONFIG["lifeStart"], max(0, s["life"] + e["life"]))
+            parts.append("生命 " + ("+" if e["life"] > 0 else "") + str(e["life"]))
+        if e.get("corruption"):
+            before = s["corruption"]
+            s["corruption"] = max(0, min(CONFIG["faith"]["corruptionLimit"], before + e["corruption"]))
+            parts.append("腐化 " + ("+" if s["corruption"] > before else "") + str(s["corruption"] - before))
+        if e.get("unit"):
+            p = self.pool()
+            for _ in range(e["unit"]):
+                u = p[self.rand_int(len(p))]
+                s["roster"].append({"uid": self.uid_seq, "key": u["key"], "star": 1})
+                self.uid_seq += 1
+                parts.append("获得 " + u["name"])
+            self.merge_all()
+        if e.get("reroll"):
+            self.roll_shop()
+            parts.append("商店刷新")
+        self.log("奇遇【" + s["encounter"]["name"] + "】选择「" + o["label"] + "」：" + ("、".join(parts) or "无事发生"))
+        s["encounter"] = None
+        if s["life"] <= 0:
+            self.refresh_available()
+            self.finish_run("lose")
+        else:
+            self.complete_node()
+        return True
+
+    def continue_after_defeat(self) -> bool:
+        """战败结算页点「重整旗鼓」：回到本关备战，关卡不推进。"""
+        s = self.state
+        if s["phase"] != "defeat":
+            return False
+        s["defeat"] = None
         s["phase"] = "prep"
         self.roll_shop()
+        self.log("重整旗鼓：回到第 " + str(s["wave"]) + " 关备战，可调整阵容后重复挑战。")
         return True
 
     # ------------------------------------------------------------ synergy
@@ -397,6 +707,20 @@ class Game:
         return {"counts": counts, "mods": mods, "active": active}
 
     # ------------------------------------------------------------ battle
+    def battle_plan(self) -> Dict[str, Any]:
+        """关卡曲线叠加当前节点类型修正（精英 / 突袭 / 首领 / 武器奖励标记）。"""
+        n = self.current_node()
+        p = dict(stage_plan(self.state["wave"]))
+        p["nodeType"] = n.get("type", "battle")
+        p["nodeName"] = n.get("name", CONFIG["node"]["battle"]["name"])
+        p["weapon"] = bool(n.get("weapon"))
+        p["elite"] = p["nodeType"] == "elite"
+        p["ambush"] = p["nodeType"] == "ambush"
+        if p["elite"]:
+            p["power"] = round(p["power"] * CONFIG["elitePower"], 3)
+            p["count"] = min(len(CONFIG["enemySpots"]), p["count"] + 1)
+        return p
+
     def make_fighter(self, u: Dict[str, Any], star: int, side: str, x: int, y: int, mult: float, uid: Optional[int] = None) -> Dict[str, Any]:
         fid = self.fid_seq
         self.fid_seq += 1
@@ -415,7 +739,7 @@ class Game:
         s, syn = self.state, self.synergy()
         m = syn["mods"]
         wm = self.weapon_mods()
-        plan = stage_plan(s["wave"])
+        plan = self.battle_plan()
         mods = dict(m)
         mods["healOnHit"] += wm["healOnHit"]
         mods["killAps"] += wm["killAps"]
@@ -477,8 +801,8 @@ class Game:
         self.battle.update({"round": 1, "side": "player", "over": False, "enemyQueue": [],
                             "autoDone": set()})  # 本回合已由 AI 处理过的我方单位
         syn, plan = self.battle["syn"], self.battle["plan"]
-        self.log("第 " + str(s["wave"]) + " 关开战｜敌方 " + str(plan["level"]) + " 级 · " +
-                 str(plan["star"]) + "★ × " + str(plan["count"]) +
+        self.log("第 " + str(s["wave"]) + " 关【" + plan["nodeName"] + "】开战｜敌方 " +
+                 str(plan["level"]) + " 级 · " + str(plan["star"]) + "★ × " + str(plan["count"]) +
                  ("（含首领）" if plan["boss"] else "") + "｜我方 " + str(len(self.alive("mine"))) + " 人｜羁绊 " +
                  ("、".join(CONFIG["lines"][a["line"]]["short"] + str(a["n"]) for a in syn["active"]) or "无") +
                  "｜武器 " + str(len(s["weapons"])) + "/5 阶｜" +
@@ -486,6 +810,18 @@ class Game:
                  ("｜深渊反噬生效" if s["pendingBacklash"] else ""))
         s["pendingBacklash"] = False
         self.begin_player_turn()
+        if plan["ambush"] and self.battle and self.state["phase"] == "battle":
+            for f in self.alive("mine"):
+                f["hp"] = round(f["hp"] * CONFIG["ambushHp"], 2)
+            self.log("突然袭击！敌方抢占先机先手一轮，我方开局 -" +
+                     str(round((1 - CONFIG["ambushHp"]) * 100)) + "% 生命。")
+            # 只让敌方额外行动一次，不推进回合数，避免占掉玩家的 18 回合上限
+            self.charge_up("enemy")
+            for ef in sorted(self.alive("enemy"), key=lambda u: (-u["aps"], u["id"])):
+                if self.battle and self.state["phase"] == "battle":
+                    self.enemy_act(ef)
+            if self.battle:
+                self.battle["side"] = "player"
         return True
 
     def alive(self, side: str) -> List[Dict[str, Any]]:
@@ -894,17 +1230,23 @@ class Game:
             self.ai_driving = False
         return self.auto_running()
 
-    def end_turn(self) -> bool:
-        if not self.can_player_act():
-            return False
+    def begin_enemy_turn(self) -> bool:
         b = self.battle
+        if not b:
+            return False
         b["side"] = "enemy"
         self.state["sel"] = None
         self.charge_up("enemy")
         b["enemyQueue"] = [f["id"] for f in sorted(self.alive("enemy"),
                                                    key=lambda f: (-f["aps"], f["id"]))]
-        self.log("— 第 " + str(b["round"]) + " 回合 · 敌方行动（按攻速排序）—")
+        self.log("— 第 " + str(b["round"]) + " 回合 · 敌方行动（按攻速排序）" +
+                 ("· 突然袭击先手" if b["plan"]["ambush"] else "") + "—")
         return True
+
+    def end_turn(self) -> bool:
+        if not self.can_player_act():
+            return False
+        return self.begin_enemy_turn()
 
     def step_enemy(self) -> bool:
         """推进一步敌方行动；返回是否还有后续步骤。前端按节奏轮询调用。"""
@@ -954,22 +1296,28 @@ class Game:
             b["over"] = True
             self.end_battle(False)
 
-    def offer_reward(self, tier: int) -> None:
+    def offer_reward(self, tier: int, stage: int) -> None:
         """第 2/4/6/8/10 关通过后，给出对应阶（1→5）的 3 件武器三选一。"""
         s = self.state
         s["phase"] = "reward"
         s["reward"] = {
             "tier": tier,
             "tierName": CONFIG["weaponTierNames"][tier - 1],
-            "stage": s["wave"] - 1,
+            "stage": stage,
             "options": [dict(w, tier=tier, tierName=CONFIG["weaponTierNames"][tier - 1],
                              mods=dict(w["mods"])) for w in CONFIG["weapons"][tier - 1]],
         }
-        self.log("通过第 " + str(s["wave"] - 1) + " 关：从【" + s["reward"]["tierName"] + "】武器中三选一。")
+        self.log("通过第 " + str(stage) + " 关：从【" + s["reward"]["tierName"] + "】武器中三选一。")
 
     def end_battle(self, win: bool) -> None:
-        s = self.state
+        s, b = self.state, self.battle
         cleared = s["wave"]
+        plan = b["plan"] if b else self.battle_plan()
+        timeout = bool(b and b["round"] > CONFIG["maxRounds"])
+        reason = "timeout" if timeout else ("clear" if win else "wipe")
+        rounds = min(b["round"], CONFIG["maxRounds"]) if b else 0
+        mine_alive = len(self.alive("mine")) if b else 0
+        enemy_alive = len(self.alive("enemy")) if b else 0
         if s["choice"] == "des":
             s["corruption"] += 1
             s["unlockedAbyss"] = True
@@ -983,32 +1331,25 @@ class Game:
         if win:
             s["gold"] += CONFIG["econ"]["perStage"]
             self.log("第 " + str(cleared) + " 关通过，+" + str(CONFIG["econ"]["perStage"]) + " 金。")
-            s["wave"] += 1
-            if s["wave"] > CONFIG["stageCount"]:
-                s["result"], s["phase"] = "win", "over"
-                self.log("试炼终局：通关 " + str(CONFIG["stageCount"]) + " 关，剩余生命 " + str(s["life"]) + "。")
-            else:
-                tier = cleared // CONFIG["weaponEvery"]
-                if (cleared % CONFIG["weaponEvery"] == 0 and tier <= CONFIG["weaponTiers"]
-                        and tier == len(s["weapons"]) + 1):
-                    self.offer_reward(tier)
-                else:
-                    s["phase"] = "prep"
-                    self.roll_shop()
-                plan = stage_plan(s["wave"])
-                self.log("进入第 " + str(s["wave"]) + " 关｜敌方 " + str(plan["level"]) + " 级 · " +
-                         str(plan["star"]) + "★ × " + str(plan["count"]) +
-                         ("（首领关）" if plan["boss"] else "") + "。")
+            self.complete_node()      # 回到爬塔图 / 武器奖励 / 第 12 关通关结算
         else:
             s["life"] -= 1
             s["gold"] += CONFIG["econ"]["lossGold"]
-            self.log("第 " + str(cleared) + " 关挑战失败：生命 -1，+" + str(CONFIG["econ"]["lossGold"]) +
-                     " 金重整；关卡不推进，可调整阵容后重复挑战。")
+            s["defeat"] = {
+                "stage": cleared, "node": plan["nodeName"], "nodeType": plan["nodeType"],
+                "round": rounds, "reason": reason,
+                "reasonText": "回合耗尽 · 按剩余生命判定落败" if timeout else "我方全员倒下",
+                "mineAlive": mine_alive, "enemyAlive": enemy_alive,
+                "lifeLost": 1, "goldGain": CONFIG["econ"]["lossGold"],
+                "life": s["life"], "weaponTier": len(s["weapons"]), "seed": self.seed,
+            }
+            self.log("第 " + str(cleared) + " 关战败结算｜" + s["defeat"]["reasonText"] + "｜生命 -1，+" +
+                     str(CONFIG["econ"]["lossGold"]) + " 金重整；关卡不推进，可重复挑战。")
             if s["life"] <= 0:
-                s["result"], s["phase"] = "lose", "over"
-                self.log("生命归零，本局挑战结束。")
+                self.refresh_available()
+                self.finish_run("lose")
             else:
-                s["phase"] = "prep"
+                s["phase"] = "defeat"
                 self.roll_shop()
         if s["auto"]:
             s["auto"] = False
@@ -1043,12 +1384,18 @@ class Game:
                 "weaponTierNames": CONFIG["weaponTierNames"],
                 "corruptionLimit": CONFIG["faith"]["corruptionLimit"],
                 "autoDelay": CONFIG["auto"]["delay"],
+                "mapLanes": CONFIG["map"]["lanes"], "mapCols": CONFIG["map"]["cols"],
             },
-            "stagePlan": stage_plan(s["wave"]),
+            "stagePlan": self.battle_plan(),
             "weapons": [dict(w, mods=dict(w["mods"])) for w in s["weapons"]],
             "weaponTier": len(s["weapons"]),
             "weaponMods": self.weapon_mods(),
             "reward": copy.deepcopy(s["reward"]),
+            "tower": s["tower"],
+            "node": dict(s["node"]),
+            "encounter": copy.deepcopy(s["encounter"]),
+            "defeat": copy.deepcopy(s["defeat"]),
+            "finale": copy.deepcopy(s["finale"]),
             "shop": [],
             "bench": [],
             "synergy": self.synergy() if s["phase"] == "prep" or not self.battle else self.battle["syn"],

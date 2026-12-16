@@ -40,10 +40,25 @@ while guard < 400:
         pick = 0
         picks.append(r["options"][pick]["name"])
         s = req("/api/pickweapon", {"room": ROOM, "index": pick})
-        assert s["phase"] == "prep" and s["reward"] is None and len(s["weapons"]) == r["tier"]
+        assert s["phase"] == "map" and s["reward"] is None and len(s["weapons"]) == r["tier"]
         assert s["weaponMods"]["atk"] > 0, "武器增益应进入快照"
+        assert s["tower"]["available"], "选完武器应回到地图并给出可达节点"
         if len(rewards) >= 2:
             break
+        continue
+
+    if s["phase"] == "map":
+        assert s["tower"]["available"], "地图应有可达节点"
+        out = req("/api/enternode", {"room": ROOM, "nodeId": s["tower"]["available"][0]})
+        assert out["node"]["col"] == s["stage"] + 1, "进入节点应为下一列"
+        continue
+    if s["phase"] == "event":
+        assert s["encounter"] and len(s["encounter"]["options"]) >= 2
+        assert req("/api/pickevent", {"room": ROOM, "index": 0})["encounter"] is None
+        continue
+    if s["phase"] == "defeat":
+        assert s["defeat"] and s["defeat"]["stage"] == s["stage"], "战败结算应与当前关卡一致"
+        assert req("/api/continue", {"room": ROOM})["phase"] == "prep"
         continue
 
     if s["phase"] == "prep":
