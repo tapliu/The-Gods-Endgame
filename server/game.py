@@ -1,7 +1,9 @@
-"""《诸神残局》服务端权威游戏核心。
+"""《诸神残局》服务端权威游戏核心 · 单机肉鸽挑战关卡。
 
 所有规则与状态都在服务端，客户端只提交操作、接收状态快照。
-房间（GameManager）与玩家标识已预留，便于后续 WebSocket 多人对战。
+一局 = 12 关连续挑战：三合一升星、每 2 关三选一武器（5 阶依次递增）、
+敌方等级/星级/阵容按关卡成长。房间（GameManager）与玩家标识仍保留，
+便于后续 WebSocket 联机扩展，但当前玩法为纯单人 PvE。
 """
 from __future__ import annotations
 
@@ -19,9 +21,25 @@ CONFIG: Dict[str, Any] = {
     "moveRange": 2,
     "maxRounds": 18,
     "damageMult": 1.0,  # 伤害总系数：默认 1.0 保持 v2 数值；调战斗节奏只改这里
-    "lifeStart": 20,
-    "waveCount": 8,
-    "econ": {"startGold": 6, "perWave": 2, "unitCost": 2, "rerollCost": 1},
+    "lifeStart": 12,
+    "stageCount": 12,       # 一局挑战关卡数，通关第 12 关即胜利
+    "waveCount": 12,        # 兼容旧字段名，语义等同 stageCount
+    "weaponEvery": 2,       # 每通过 2 关给一次武器三选一
+    "weaponTiers": 5,       # 武器共 5 阶，奖励按阶依次递增
+    "econ": {"startGold": 8, "perStage": 5, "lossGold": 3, "unitCost": 2, "rerollCost": 1,
+             "shopFocus": 0.45},  # 商店有 45% 概率定向给出已有棋子，保证三合一可达成
+    # 敌方关卡成长：等级 = 关卡数，星级/数量/谱系/强度/首领全部由 stage_plan 推导
+    "stage": {
+        "starEvery": 5,        # 每 5 关敌方星级 +1（1★ → 2★ → 3★）
+        "countEvery": 2,       # 每 2 关多 1 个敌人
+        "countStart": 2,
+        "countMax": 8,
+        "powerPerStage": 0.05,
+        "cohesionPerStage": 0.02,
+        "bossEvery": 4,        # 每 4 关出现首领（首个敌人强化）
+        "bossMult": 1.30,
+        "abyssStage": 5,       # 第 5 关起深渊系棋子进入商店
+    },
     "faith": {"prayHp": 0.08, "desAtk": 0.18, "corruptionLimit": 3, "backlashHp": -0.20},
     "lines": {
         "elder": {"name": "旧神 · 血誓", "short": "旧神"},
@@ -53,15 +71,34 @@ CONFIG: Dict[str, Any] = {
         {"key": "faceless", "name": "无面侍者", "en": "Faceless Acolyte", "line": "abyss", "role": "刺客", "hp": 60, "atk": 14, "aps": 1.3, "range": 2,
          "skill": {"type": "assassin", "every": 0, "v": 0}},
     ],
-    "waves": [
-        {"lines": ["elder"], "count": 2, "power": 1.00, "star": 1, "cohesion": 1.00},
-        {"lines": ["elder"], "count": 3, "power": 1.05, "star": 1, "cohesion": 1.00},
-        {"lines": ["covenant"], "count": 3, "power": 1.10, "star": 1, "cohesion": 1.08},
-        {"lines": ["covenant"], "count": 4, "power": 1.05, "star": 1, "cohesion": 1.10},
-        {"lines": ["abyss"], "count": 4, "power": 1.00, "star": 2, "cohesion": 1.10},
-        {"lines": ["abyss"], "count": 5, "power": 1.05, "star": 2, "cohesion": 1.12},
-        {"lines": ["elder", "covenant", "abyss"], "count": 6, "power": 1.05, "star": 2, "cohesion": 1.12},
-        {"lines": ["elder", "covenant", "abyss"], "count": 7, "power": 1.20, "star": 2, "cohesion": 1.15},
+    # 武器 5 阶 × 每阶 3 选 1；mods 为全队增益，按阶依次递增
+    "weaponTierNames": ["一阶 · 凡铁", "二阶 · 淬锋", "三阶 · 符文", "四阶 · 圣遗", "五阶 · 终焉"],
+    "weapons": [
+        [
+            {"key": "ember_blade", "name": "灼铁短刃", "desc": "全队攻击 +8%", "mods": {"atk": 0.08}},
+            {"key": "oak_bulwark", "name": "橡木壁垒", "desc": "全队生命 +8%", "mods": {"hp": 0.08}},
+            {"key": "gale_charm", "name": "疾风羽符", "desc": "全队攻速 +0.06", "mods": {"aps": 0.06}},
+        ],
+        [
+            {"key": "ash_lance", "name": "灰烬长枪", "desc": "全队攻击 +14%", "mods": {"atk": 0.14}},
+            {"key": "templar_sigil", "name": "圣堂盾徽", "desc": "全队生命 +14%，开战 +8 护盾", "mods": {"hp": 0.14, "openShield": 8}},
+            {"key": "pendulum_chain", "name": "钟摆之链", "desc": "全队攻速 +0.12", "mods": {"aps": 0.12}},
+        ],
+        [
+            {"key": "blood_rune", "name": "血誓符文", "desc": "全队攻击 +20%，命中回血 3", "mods": {"atk": 0.20, "healOnHit": 3}},
+            {"key": "law_crown", "name": "律法冠冕", "desc": "全队生命 +20%，开战 +14 护盾", "mods": {"hp": 0.20, "openShield": 14}},
+            {"key": "abyss_hourglass", "name": "深渊沙漏", "desc": "全队攻速 +0.18，击杀攻速 +0.10", "mods": {"aps": 0.18, "killAps": 0.10}},
+        ],
+        [
+            {"key": "gods_verse", "name": "诸神断章", "desc": "全队攻击 +28%，射程 +1", "mods": {"atk": 0.28, "range": 1}},
+            {"key": "immortal_grail", "name": "不朽圣杯", "desc": "全队生命 +28%，开战 +24 护盾", "mods": {"hp": 0.28, "openShield": 24}},
+            {"key": "time_wedge", "name": "时之楔", "desc": "全队攻速 +0.24，射程 +1", "mods": {"aps": 0.24, "range": 1}},
+        ],
+        [
+            {"key": "final_edge", "name": "终焉之刃", "desc": "全队攻击 +38%，射程 +1，击杀攻速 +0.15", "mods": {"atk": 0.38, "range": 1, "killAps": 0.15}},
+            {"key": "night_throne", "name": "永夜王座", "desc": "全队生命 +38%，开战 +36 护盾", "mods": {"hp": 0.38, "openShield": 36}},
+            {"key": "cycle_bell", "name": "轮回钟", "desc": "全队攻速 +0.30，射程 +1", "mods": {"aps": 0.30, "range": 1}},
+        ],
     ],
     "enemySpots": [
         {"x": 4, "y": 1}, {"x": 4, "y": 4}, {"x": 4, "y": 6}, {"x": 5, "y": 2},
@@ -71,7 +108,8 @@ CONFIG: Dict[str, Any] = {
     ],
 }
 UNIT_MAP = {u["key"]: u for u in CONFIG["units"]}
-STAR_MULT = [1, 1.6, 2.56]
+STAR_MULT = [1, 1.8, 3.24]  # 我方三合一升星倍率，鼓励核心的 3★ 养成
+ENEMY_STAR_MULT = [1, 1.6, 2.45]  # 敌方关卡星级倍率（与玩家区分，便于单独调平衡）
 DIRS = [(1, 0), (-1, 0), (0, 1), (0, -1)]
 
 SKILL_INFO = {
@@ -86,9 +124,28 @@ SKILL_INFO = {
     "assassin": "突袭：本回合攻击次数 +1，并解除移动锁定",
 }
 SELF_SKILLS = {"shield", "heal", "shieldAlly", "aura", "assassin"}
+WEAPON_MOD_KEYS = ("atk", "hp", "aps", "openShield", "range", "healOnHit", "killAps")
 
 
 # ---------------------------------------------------------------- helpers
+def stage_plan(stage: int) -> Dict[str, Any]:
+    """关卡成长曲线：等级=关卡数，星级/数量/谱系/强度/首领按关卡递增。"""
+    c = CONFIG["stage"]
+    stage = max(1, min(stage, CONFIG["stageCount"]))
+    star = min(3, 1 + (stage - 1) // c["starEvery"])
+    count = min(c["countMax"], c["countStart"] + (stage - 1) // c["countEvery"])
+    lines = ["elder"] if stage <= 2 else (["elder", "covenant"] if stage <= 4
+                                          else ["elder", "covenant", "abyss"])
+    return {
+        "level": stage, "star": star, "count": count, "lines": lines,
+        "power": round(1 + c["powerPerStage"] * (stage - 1), 3),
+        "cohesion": round(1 + c["cohesionPerStage"] * (stage - 1), 3),
+        "boss": stage % c["bossEvery"] == 0,
+    }
+
+
+def empty_weapon_mods() -> Dict[str, float]:
+    return {k: 0.0 for k in WEAPON_MOD_KEYS}
 def idx(x: int, y: int) -> int:
     return y * CONFIG["boardCols"] + x
 
@@ -116,7 +173,8 @@ class Game:
 
     def __init__(self, room_id: str = "solo", seed: Optional[int] = None):
         self.room_id = room_id
-        self.seed = seed if seed is not None else CONFIG["seed"]
+        # 肉鸽：不传种子即开一局全新的随机挑战；传种子可复现同一局
+        self.seed = seed if seed is not None else random.randrange(1, 1 << 30)
         self.players: Dict[str, str] = {"host": "我方"}
         self.uid_seq = 1
         self.fid_seq = 1
@@ -127,13 +185,15 @@ class Game:
         self.uid_seq = 1
         self.fid_seq = 1
         self.state: Dict[str, Any] = {
-            "wave": 1,
+            "wave": 1,                 # 内部沿用 wave 作为关卡序号，快照同时给出 stage
             "gold": CONFIG["econ"]["startGold"],
             "life": CONFIG["lifeStart"],
-            "phase": "prep",
+            "phase": "prep",           # prep | battle | reward | over
             "roster": [],
             "board": [None] * (CONFIG["boardCols"] * CONFIG["boardRows"]),
             "shop": [],
+            "weapons": [],             # 已获得的 5 阶武器（每阶最多 1 件）
+            "reward": None,            # 待选武器三选一
             "corruption": 0,
             "choice": None,
             "unlockedAbyss": False,
@@ -143,7 +203,7 @@ class Game:
             "sel": None,
         }
         self.battle: Optional[Dict[str, Any]] = None
-        self.log("第 1 波备战：从商店买棋子，拖到棋盘左侧 4 列布阵，然后开始战斗。")
+        self.log("挑战第 1 关｜敌方 1 级 · 1★ × 2。买棋子、拖到左侧 4 列布阵后开始战斗。")
         self.roll_shop()
 
     # ---------------------------------------------------------- log / rng
@@ -157,11 +217,34 @@ class Game:
 
     # ------------------------------------------------------ shop / roster
     def pool(self) -> List[Dict[str, Any]]:
-        return [u for u in CONFIG["units"] if self.state["unlockedAbyss"] or u["line"] != "abyss"]
+        unlocked = self.state["unlockedAbyss"] or self.state["wave"] >= CONFIG["stage"]["abyssStage"]
+        return [u for u in CONFIG["units"] if unlocked or u["line"] != "abyss"]
 
     def roll_shop(self) -> None:
         p = self.pool()
-        self.state["shop"] = [p[self.rand_int(len(p))]["key"] for _ in range(3)]
+        owned = [r["key"] for r in self.state["roster"] if r["star"] == 1]
+        out = []
+        for _ in range(3):
+            key = (owned[self.rand_int(len(owned))] if owned and self.rng.random() < CONFIG["econ"]["shopFocus"]
+                   else p[self.rand_int(len(p))]["key"])
+            out.append(key)
+        self.state["shop"] = out
+
+    def merge_counts(self) -> Dict[str, int]:
+        """同名同星数量，用于商店/板凳显示「x/3 可升星」进度。"""
+        c: Dict[str, int] = {}
+        for r in self.state["roster"]:
+            k = r["key"] + "#" + str(r["star"])
+            c[k] = c.get(k, 0) + 1
+        return c
+
+    def weapon_mods(self) -> Dict[str, float]:
+        m = empty_weapon_mods()
+        for w in self.state["weapons"]:
+            for k, v in w["mods"].items():
+                if k in m:
+                    m[k] += v
+        return m
 
     def reroll(self) -> None:
         s = self.state
@@ -181,8 +264,8 @@ class Game:
         s["roster"].append({"uid": self.uid_seq, "key": key, "star": 1})
         self.uid_seq += 1
         s["shop"][i] = None
+        self.log("购入 " + UNIT_MAP[key]["name"] + "（三星上限：3 个同名同星自动升星）。")
         self.merge_all()
-        self.log("购入 " + UNIT_MAP[key]["name"] + "。")
         return True
 
     def merge_all(self) -> None:
@@ -204,7 +287,8 @@ class Game:
                     s["roster"].append(nr)
                     if placed >= 0:
                         s["board"][placed] = nr["uid"]
-                    self.log("封神：" + UNIT_MAP[nr["key"]]["name"] + " 升至 " + str(nr["star"]) + "★")
+                    self.log("升星：" + UNIT_MAP[nr["key"]]["name"] + " 3 合 1 → " + str(nr["star"]) + "★" +
+                            ("（已达三星上限）" if nr["star"] == 3 else ""))
                     changed = True
                     break
 
@@ -269,6 +353,23 @@ class Game:
         if self.state["phase"] == "prep" and choice in (None, "pray", "des"):
             self.state["choice"] = choice
 
+    def pick_weapon(self, i: int) -> bool:
+        """每过 2 关的武器三选一；阶数按 1→5 依次递增，选完才回到备战。"""
+        s = self.state
+        if s["phase"] != "reward" or not s["reward"]:
+            return False
+        opts = s["reward"]["options"]
+        if i < 0 or i >= len(opts):
+            return False
+        w = dict(opts[i])
+        w["mods"] = dict(w["mods"])
+        s["weapons"].append(w)
+        self.log("获得武器【" + CONFIG["weaponTierNames"][w["tier"] - 1] + " · " + w["name"] + "】：" + w["desc"])
+        s["reward"] = None
+        s["phase"] = "prep"
+        self.roll_shop()
+        return True
+
     # ------------------------------------------------------------ synergy
     def synergy(self) -> Dict[str, Any]:
         counts = {"elder": 0, "covenant": 0, "abyss": 0}
@@ -303,12 +404,17 @@ class Game:
             "aps": u["aps"], "range": u["range"], "skill": u["skill"],
             "shield": 0, "hits": 0, "charge": 0.0, "attacks": 0, "moved": False,
             "slowRounds": 0, "auraRounds": 0, "skillCd": 0, "defending": False,
-            "bonusAttack": 0,
+            "bonusAttack": 0, "level": 1, "boss": False,
         }
 
     def build_fighters(self) -> Dict[str, Any]:
         s, syn = self.state, self.synergy()
         m = syn["mods"]
+        wm = self.weapon_mods()
+        plan = stage_plan(s["wave"])
+        mods = dict(m)
+        mods["healOnHit"] += wm["healOnHit"]
+        mods["killAps"] += wm["killAps"]
         fs: List[Dict[str, Any]] = []
         for i, uid in enumerate(s["board"]):
             r = self.unit_by_uid(uid)
@@ -317,20 +423,32 @@ class Game:
             u = UNIT_MAP[r["key"]]
             fs.append(self.make_fighter(u, r["star"], "mine", i % CONFIG["boardCols"],
                                         i // CONFIG["boardCols"], STAR_MULT[r["star"] - 1], r["uid"]))
-        w = CONFIG["waves"][min(s["wave"], CONFIG["waveCount"]) - 1]
-        pool = [u for u in CONFIG["units"] if u["line"] in w["lines"]]
-        for i in range(w["count"]):
+        pool = [u for u in CONFIG["units"] if u["line"] in plan["lines"]]
+        for i in range(plan["count"]):
             u = pool[self.rand_int(len(pool))]
             spot = CONFIG["enemySpots"][i % len(CONFIG["enemySpots"])]
-            fs.append(self.make_fighter(u, w["star"], "enemy", spot["x"], spot["y"],
-                                        w["power"] * STAR_MULT[w["star"] - 1] * w["cohesion"]))
+            f = self.make_fighter(u, plan["star"], "enemy", spot["x"], spot["y"],
+                                  plan["power"] * ENEMY_STAR_MULT[plan["star"] - 1] * plan["cohesion"])
+            f["level"] = plan["level"]
+            f["boss"] = bool(plan["boss"] and i == 0)
+            if f["boss"]:
+                mult = CONFIG["stage"]["bossMult"]
+                f["maxHp"] *= mult
+                f["hp"] = f["maxHp"]
+                f["atk"] *= mult
+                f["shield"] = 10
+                f["name"] = "首领·" + f["name"]
+            fs.append(f)
         for f in fs:
             if f["side"] == "mine":
-                f["maxHp"] *= m["hp"]
+                f["maxHp"] *= m["hp"] * (1 + wm["hp"])
                 f["hp"] = f["maxHp"]
-                f["atk"] *= m["atk"]
-                f["aps"] *= m["aps"]
-                f["shield"] = m["openShield"]
+                f["atk"] *= m["atk"] * (1 + wm["atk"])
+                f["aps"] = f["aps"] * m["aps"] + wm["aps"]
+                f["range"] += int(wm["range"])
+                f["shield"] = m["openShield"] + wm["openShield"]
+                f["level"] = s["wave"]
+                f["boss"] = False
                 if s["choice"] == "pray":
                     f["maxHp"] *= 1 + CONFIG["faith"]["prayHp"]
                     f["hp"] = f["maxHp"]
@@ -343,7 +461,7 @@ class Game:
             for f in fs:
                 if f["side"] == "mine":
                     f["auraRounds"] = 3
-        return {"fs": fs, "syn": syn}
+        return {"fs": fs, "syn": syn, "mods": mods, "plan": plan, "weaponMods": wm}
 
     def start_battle(self) -> bool:
         s = self.state
@@ -353,11 +471,13 @@ class Game:
         s["sel"] = None
         self.battle = self.build_fighters()
         self.battle.update({"round": 1, "side": "player", "over": False, "enemyQueue": []})
-        syn = self.battle["syn"]
-        self.log("第 " + str(s["wave"]) + " 波开战｜我方 " + str(len(self.alive("mine"))) + " 对敌方 " +
-                 str(len(self.alive("enemy"))) + "｜羁绊 " +
+        syn, plan = self.battle["syn"], self.battle["plan"]
+        self.log("第 " + str(s["wave"]) + " 关开战｜敌方 " + str(plan["level"]) + " 级 · " +
+                 str(plan["star"]) + "★ × " + str(plan["count"]) +
+                 ("（含首领）" if plan["boss"] else "") + "｜我方 " + str(len(self.alive("mine"))) + " 人｜羁绊 " +
                  ("、".join(CONFIG["lines"][a["line"]]["short"] + str(a["n"]) for a in syn["active"]) or "无") +
-                 "｜" + ("亵渎" if s["choice"] == "des" else "祈祷" if s["choice"] == "pray" else "无信仰加成") +
+                 "｜武器 " + str(len(s["weapons"])) + "/5 阶｜" +
+                 ("亵渎" if s["choice"] == "des" else "祈祷" if s["choice"] == "pray" else "无信仰加成") +
                  ("｜深渊反噬生效" if s["pendingBacklash"] else ""))
         s["pendingBacklash"] = False
         self.begin_player_turn()
@@ -478,9 +598,10 @@ class Game:
         tag = "R" + str(b["round"]) + "·" + ("我方" if f["side"] == "mine" else "敌方")
         self.log("[" + tag + "] " + f["name"] + " → " + t["name"] + " " + str(round(hit(f))) + " 伤害" +
                  ("（余 " + str(max(0, round(t["hp"]))) + "）" if t["hp"] > 0 else "（击杀）"))
-        mods = b["syn"]["mods"]
-        if mods["healOnHit"] and f["side"] == "mine" and f["line"] == "elder":
-            f["hp"] = min(f["maxHp"], f["hp"] + mods["healOnHit"])
+        mods = b.get("mods", b["syn"]["mods"])
+        heal = (b["syn"]["mods"]["healOnHit"] if f["line"] == "elder" else 0) + b["weaponMods"]["healOnHit"]
+        if heal and f["side"] == "mine":
+            f["hp"] = min(f["maxHp"], f["hp"] + heal)
         if mods["killAps"] and t["hp"] <= 0 and f["side"] == "mine":
             f["aps"] += mods["killAps"]
             self.log("  羁绊：" + f["name"] + " 击杀后攻速提升")
@@ -719,9 +840,22 @@ class Game:
             b["over"] = True
             self.end_battle(False)
 
+    def offer_reward(self, tier: int) -> None:
+        """第 2/4/6/8/10 关通过后，给出对应阶（1→5）的 3 件武器三选一。"""
+        s = self.state
+        s["phase"] = "reward"
+        s["reward"] = {
+            "tier": tier,
+            "tierName": CONFIG["weaponTierNames"][tier - 1],
+            "stage": s["wave"] - 1,
+            "options": [dict(w, tier=tier, tierName=CONFIG["weaponTierNames"][tier - 1],
+                             mods=dict(w["mods"])) for w in CONFIG["weapons"][tier - 1]],
+        }
+        self.log("通过第 " + str(s["wave"] - 1) + " 关：从【" + s["reward"]["tierName"] + "】武器中三选一。")
+
     def end_battle(self, win: bool) -> None:
         s = self.state
-        survivors = len(self.alive("enemy"))
+        cleared = s["wave"]
         if s["choice"] == "des":
             s["corruption"] += 1
             s["unlockedAbyss"] = True
@@ -733,20 +867,35 @@ class Game:
             s["corruption"] = max(0, s["corruption"] - 1)
         s["choice"] = None
         if win:
-            s["gold"] += CONFIG["econ"]["perWave"]
-            self.log("第 " + str(s["wave"]) + " 波胜利，+" + str(CONFIG["econ"]["perWave"]) + " 金。")
+            s["gold"] += CONFIG["econ"]["perStage"]
+            self.log("第 " + str(cleared) + " 关通过，+" + str(CONFIG["econ"]["perStage"]) + " 金。")
+            s["wave"] += 1
+            if s["wave"] > CONFIG["stageCount"]:
+                s["result"], s["phase"] = "win", "over"
+                self.log("试炼终局：通关 " + str(CONFIG["stageCount"]) + " 关，剩余生命 " + str(s["life"]) + "。")
+            else:
+                tier = cleared // CONFIG["weaponEvery"]
+                if (cleared % CONFIG["weaponEvery"] == 0 and tier <= CONFIG["weaponTiers"]
+                        and tier == len(s["weapons"]) + 1):
+                    self.offer_reward(tier)
+                else:
+                    s["phase"] = "prep"
+                    self.roll_shop()
+                plan = stage_plan(s["wave"])
+                self.log("进入第 " + str(s["wave"]) + " 关｜敌方 " + str(plan["level"]) + " 级 · " +
+                         str(plan["star"]) + "★ × " + str(plan["count"]) +
+                         ("（首领关）" if plan["boss"] else "") + "。")
         else:
-            loss = 1 + survivors
-            s["life"] -= loss
-            self.log("第 " + str(s["wave"]) + " 波失利，生命 -" + str(loss) + "。")
-        s["wave"] += 1
-        if s["life"] <= 0:
-            s["result"], s["phase"] = "lose", "over"
-        elif s["wave"] > CONFIG["waveCount"]:
-            s["result"], s["phase"] = "win", "over"
-        else:
-            s["phase"] = "prep"
-            self.roll_shop()
+            s["life"] -= 1
+            s["gold"] += CONFIG["econ"]["lossGold"]
+            self.log("第 " + str(cleared) + " 关挑战失败：生命 -1，+" + str(CONFIG["econ"]["lossGold"]) +
+                     " 金重整；关卡不推进，可调整阵容后重复挑战。")
+            if s["life"] <= 0:
+                s["result"], s["phase"] = "lose", "over"
+                self.log("生命归零，本局挑战结束。")
+            else:
+                s["phase"] = "prep"
+                self.roll_shop()
         self.battle = None
         s["sel"] = None
 
@@ -756,7 +905,9 @@ class Game:
         s2: Dict[str, Any] = {
             "room": self.room_id,
             "phase": s["phase"],
-            "wave": s["wave"],
+            "stage": s["wave"],
+            "wave": s["wave"],  # 兼容旧字段名
+            "seed": self.seed,
             "gold": s["gold"],
             "life": s["life"],
             "corruption": s["corruption"],
@@ -768,12 +919,19 @@ class Game:
             "constants": {
                 "boardCols": CONFIG["boardCols"], "boardRows": CONFIG["boardRows"],
                 "deployCols": CONFIG["deployCols"], "moveRange": CONFIG["moveRange"],
-                "maxRounds": CONFIG["maxRounds"], "waveCount": CONFIG["waveCount"],
+                "maxRounds": CONFIG["maxRounds"], "waveCount": CONFIG["stageCount"],
+                "stageCount": CONFIG["stageCount"], "weaponEvery": CONFIG["weaponEvery"],
+                "weaponTiers": CONFIG["weaponTiers"],
+                "weaponTierNames": CONFIG["weaponTierNames"],
                 "corruptionLimit": CONFIG["faith"]["corruptionLimit"],
             },
-            "shop": [({"key": k, **UNIT_MAP[k]} if k else None) for k in s["shop"]],
-            "bench": [{"uid": r["uid"], "key": r["key"], "name": UNIT_MAP[r["key"]]["name"], "star": r["star"]}
-                      for r in s["roster"] if r["uid"] not in self.on_board()],
+            "stagePlan": stage_plan(s["wave"]),
+            "weapons": [dict(w, mods=dict(w["mods"])) for w in s["weapons"]],
+            "weaponTier": len(s["weapons"]),
+            "weaponMods": self.weapon_mods(),
+            "reward": copy.deepcopy(s["reward"]),
+            "shop": [],
+            "bench": [],
             "synergy": self.synergy() if s["phase"] == "prep" or not self.battle else self.battle["syn"],
             "board": [],
             "selected": None,
@@ -781,6 +939,24 @@ class Game:
             "legalMoves": [],
             "legalTargets": [],
         }
+        # 商店 / 板凳：附带三合一升星进度（同名同星 x/3）
+        counts = self.merge_counts()
+        for k in s["shop"]:
+            if not k:
+                s2["shop"].append(None)
+                continue
+            u = dict(UNIT_MAP[k])
+            u["owned"] = counts.get(k + "#1", 0)
+            u["mergeReady"] = u["owned"] >= 2
+            s2["shop"].append(u)
+        for r in s["roster"]:
+            if r["uid"] in self.on_board():
+                continue
+            s2["bench"].append({
+                "uid": r["uid"], "key": r["key"], "name": UNIT_MAP[r["key"]]["name"],
+                "star": r["star"], "owned": counts.get(r["key"] + "#" + str(r["star"]), 0),
+                "maxStar": r["star"] >= 3,
+            })
         # 棋盘上的棋子（备战 / 战斗统一结构）
         if s["phase"] == "battle" and self.battle:
             for f in self.battle["fs"]:
@@ -793,6 +969,7 @@ class Game:
                 "mineCount": len(self.alive("mine")), "enemyCount": len(self.alive("enemy")),
                 "actionsLeft": self.actions_left(),
                 "enemyRemaining": len(b["enemyQueue"]),
+                "stage": s["wave"], "weaponTier": len(s["weapons"]), "plan": b["plan"],
             }
             f = self.fighter_by_id(s["sel"])
             if f and f["hp"] > 0 and f["side"] == "mine" and b["side"] == "player":
@@ -818,6 +995,7 @@ class Game:
                     "hp": u["hp"] * mult, "maxHp": u["hp"] * mult, "atk": u["atk"] * mult,
                     "aps": u["aps"], "range": u["range"], "skill": u["skill"],
                     "shield": 0, "attacks": 0, "moved": False, "side": "mine", "skillCd": 0,
+                    "level": s["wave"], "boss": False,
                 })
             s2["battle"] = None
             if s["sel"] in self.on_board():

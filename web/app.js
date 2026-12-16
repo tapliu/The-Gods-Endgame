@@ -1,4 +1,4 @@
-/* 前端：只负责渲染与提交操作，状态以服务端为准。 */
+/* 前端：只负责渲染与提交操作，状态以服务端为准。单机肉鸽挑战关卡版。 */
 (function(){
 'use strict';
 
@@ -39,18 +39,18 @@ function refresh(){ return api('/api/state?room=' + ROOM).then(function(s){ appl
 /* ---------------------------------------------------------------- render */
 function render(){
   if (!state) return;
-  renderStats(); renderShop(); renderBench(); renderSynergy(); renderDetail();
+  renderStats(); renderShop(); renderBench(); renderSynergy(); renderWeapons(); renderDetail();
   renderBoard(); renderPanels(); renderLog();
 }
 
 function renderStats(){
   var c = state.constants, items = [
-    ['波次', state.wave + ' / ' + c.waveCount],
-    ['生命', state.life, state.life <= 6 ? 'warn' : ''],
+    ['关卡', (state.stage || state.wave) + ' / ' + (c.stageCount || c.waveCount)],
+    ['生命', state.life, state.life <= 4 ? 'warn' : ''],
     ['金币', state.gold, ''],
-    ['腐化', state.corruption + ' / ' + c.corruptionLimit, state.corruption >= 2 ? 'warn' : ''],
+    ['武器阶', (state.weaponTier || 0) + ' / ' + (c.weaponTiers || 5), 'good'],
     ['上阵', countUnits('mine') + ' / ' + state.maxDeploy, ''],
-    ['回合', state.battle ? (state.battle.round + ' / ' + c.maxRounds) : '—', 'good']
+    ['回合', state.battle ? (state.battle.round + ' / ' + c.maxRounds) : '—', '']
   ];
   var box = $('stats'); box.innerHTML = '';
   items.forEach(function(it){
@@ -60,7 +60,9 @@ function renderStats(){
   });
   $('goldTag').textContent = state.gold + ' 金';
   $('deployTag').textContent = countUnits('mine') + ' / ' + state.maxDeploy;
-  $('footer').textContent = '服务端权威状态 · FastAPI + WebSocket 房间 ' + ROOM + ' · 固定种子 20261216';
+  $('footer').textContent = '单机肉鸽挑战 · 关卡 ' + (state.stage || state.wave) + '/' +
+    (c.stageCount || c.waveCount) + ' · 武器 ' + (state.weaponTier || 0) + '/' + (c.weaponTiers || 5) +
+    ' 阶 · 本局种子 ' + (state.seed || '—') + '（重新开始会生成新挑战）';
 }
 function countUnits(side){ return state.board.filter(function(u){ return u && (!side || u.side === side); }).length; }
 function lineColor(line){ return line === 'elder' ? 'elder' : line === 'covenant' ? 'covenant' : 'abyss'; }
@@ -73,7 +75,9 @@ function renderShop(){
     d.className = 'card';
     d.innerHTML = '<div class="cn">' + u.name + '</div>' +
       '<div class="cm">' + u.role + ' · ' + u.hp + '血 / ' + u.atk + '攻 / 射' + u.range + '</div>' +
-      '<div class="cl ' + lineColor(u.line) + '-t"> buy 2 金</div>';
+      '<div class="cl ' + lineColor(u.line) + '-t">买入 2 金</div>' +
+      '<div class="prog' + (u.mergeReady ? ' ready' : '') + '">' +
+      (u.mergeReady ? '已有 ' + u.owned + '/3 · 买入即升 2★' : '已有 ' + (u.owned || 0) + '/3') + '</div>';
     d.addEventListener('click', function(){ post('/api/buy', {room:ROOM, index:i}); });
     box.appendChild(d);
   });
@@ -84,8 +88,8 @@ function renderBench(){
   state.bench.forEach(function(r){
     var b = document.createElement('div'); b.className = 'mini';
     b.dataset.uid = r.uid;
-    b.textContent = r.name + ' ' + '★'.repeat(r.star) + ' +';
-    b.title = '点击或拖到棋盘左侧 4 列上阵';
+    b.textContent = r.name + ' ' + '★'.repeat(r.star) + (r.maxStar ? ' MAX' : ' ' + (r.owned || 1) + '/3') + ' +';
+    b.title = r.maxStar ? '已达三星上限' : '同名同星 3 个自动升星；点击或拖到棋盘左侧 4 列上阵';
     b.addEventListener('click', function(){
       if (dragActive) return;
       var spot = firstEmptyCell();
@@ -116,6 +120,33 @@ function renderSynergy(){
     box.appendChild(d);
   });
 }
+function renderWeapons(){
+  var box = $('weaponLadder'); if (!box) return;
+  box.innerHTML = '';
+  var c = state.constants, tiers = c.weaponTiers || 5, names = c.weaponTierNames || [];
+  var owned = {};
+  $('weaponTag').textContent = (state.weaponTier || 0) + ' / ' + tiers;
+  (state.weapons || []).forEach(function(w){ owned[w.tier] = w; });
+  for (var t = 1; t <= tiers; t++){
+    var w = owned[t], row = document.createElement('div');
+    row.className = 'tier' + (w ? ' owned' : '') + (state.reward && state.reward.tier === t ? ' next' : '');
+    row.innerHTML = '<span class="tn">' + (names[t-1] || (t + ' 阶')) + '</span>' +
+      '<span class="tw">' + (w ? w.name : '第 ' + (t * (c.weaponEvery || 2)) + ' 关后解锁') + '</span>';
+    row.title = w ? w.desc : '通过第 ' + (t * (c.weaponEvery || 2)) + ' 关后三选一';
+    box.appendChild(row);
+  }
+  var m = state.weaponMods || {}, parts = [];
+  if (m.atk) parts.push('攻击 +' + Math.round(m.atk * 100) + '%');
+  if (m.hp) parts.push('生命 +' + Math.round(m.hp * 100) + '%');
+  if (m.aps) parts.push('攻速 +' + (Math.round(m.aps * 100) / 100));
+  if (m.range) parts.push('射程 +' + m.range);
+  if (m.openShield) parts.push('开战护盾 +' + m.openShield);
+  if (m.healOnHit) parts.push('命中回血 ' + m.healOnHit);
+  if (m.killAps) parts.push('击杀攻速 +' + (Math.round(m.killAps * 100) / 100));
+  $('weaponHint').textContent = parts.length
+    ? '当前全队增益：' + parts.join(' · ')
+    : '尚无武器。每通过 2 关三选一，共 5 阶且依次递增。';
+}
 function renderDetail(){
   var box = $('detail'), f = state.selected;
   if (!f){
@@ -125,7 +156,8 @@ function renderDetail(){
   }
   var g = document.createElement('div');
   g.innerHTML = '<div class="dn">' + f.name + ' ' + '★'.repeat(f.star) + '</div>' +
-    '<div class="dm">' + (f.role || '') + ' · ' + (f.skillText || '') + '</div>' +
+    '<div class="dm">' + (f.boss ? '首领 · ' : '') + (f.level ? f.level + ' 级 · ' : '') +
+    (f.side === 'enemy' ? '敌方' : '我方') + ' · ' + (f.role || '') + ' · ' + (f.skillText || '') + '</div>' +
     '<div class="dgrid">' +
     '<div><div class="dk">生命</div><div class="dv">' + Math.round(Math.max(0,f.hp)) + '/' + Math.round(f.maxHp) + '</div></div>' +
     '<div><div class="dk">攻击</div><div class="dv">' + Math.round(f.atk) + '</div></div>' +
@@ -163,12 +195,23 @@ function renderPanels(){
   var end = $('endTurnBtn');
   end.style.display = (state.phase === 'battle' && state.battle && state.battle.side === 'player') ? '' : 'none';
   var msg = $('actionMsg');
-  if (prep) msg.innerHTML = '<b>备战阶段 · </b>拖动棋子布阵（仅左侧 4 列），选好信仰后点「开始战斗」。';
+  var plan = state.stagePlan || {};
+  if (prep){
+    var lines = {elder:'旧神', covenant:'新神', abyss:'深渊'};
+    msg.innerHTML = '<b>第 ' + (state.stage || state.wave) + ' 关 · 备战</b>｜敌方 ' + (plan.level || 1) +
+      ' 级 · ' + (plan.star || 1) + '★ × ' + (plan.count || 2) +
+      '（' + ((plan.lines || []).map(function(l){ return lines[l] || l; }).join('/') || '旧神') + '）' +
+      (plan.boss ? ' · 首领关' : '') + '｜拖动布阵，三合一升星后开战。';
+  }
+  else if (state.phase === 'reward'){
+    msg.innerHTML = '<b>关卡奖励 · 武器三选一</b>｜已通过第 ' + (state.reward ? state.reward.stage : '?') +
+      ' 关，选择【' + (state.reward ? state.reward.tierName : '') + '】武器后才能继续挑战。';
+  }
   else if (state.phase === 'battle'){
     msg.innerHTML = '<b>第 ' + state.battle.round + ' 回合 · ' +
       (state.battle.side === 'player' ? '我方行动' : '敌方行动') + '</b>｜我方 ' + state.battle.mineCount +
       ' · 敌方 ' + state.battle.enemyCount + '｜可行动 ' + state.battle.actionsLeft;
-  } else msg.textContent = '本局结束，点右上角「重新开始」再战。';
+  } else msg.textContent = '本局挑战结束，点右上角「重新开始」开一局新的随机挑战。';
   if (state.phase === 'battle'){
     $('battleInfo').textContent = '第 ' + state.battle.round + ' / ' + state.constants.maxRounds +
       ' 回合｜我方 ' + state.battle.mineCount + ' · 敌方 ' + state.battle.enemyCount +
@@ -219,16 +262,42 @@ function renderBoard(){
   });
   if (state.phase === 'battle' && sel && state.battle && state.battle.side === 'player') renderCmd(board, sel);
   else clearCmd();
+  if (state.phase === 'reward') renderReward(board);
   if (state.phase === 'over'){
     var ov = document.createElement('div'); ov.className = 'overlay';
-    var h = document.createElement('h3'); h.textContent = state.result === 'win' ? '试炼终局 · 胜' : '诸神弃你而去';
+    var h = document.createElement('h3'); h.textContent = state.result === 'win' ? '试炼终局 · 通关' : '诸神弃你而去';
     var p = document.createElement('p'); p.textContent = state.result === 'win'
-      ? ('扛过 8 波，剩余生命 ' + state.life + '，腐化 ' + state.corruption)
-      : ('止步第 ' + (state.wave - 1) + ' 波');
-    var b = document.createElement('button'); b.className = 'btn'; b.textContent = '再来一局（同种子）';
+      ? ('通关 ' + (state.constants.stageCount || 12) + ' 关，剩余生命 ' + state.life +
+         '，武器 ' + (state.weaponTier || 0) + ' 阶')
+      : ('止步第 ' + ((state.stage || state.wave)) + ' 关 · 武器 ' + (state.weaponTier || 0) + ' 阶');
+    var b = document.createElement('button'); b.className = 'btn'; b.textContent = '再来一局（新随机挑战）';
     b.addEventListener('click', function(){ post('/api/new', {room:ROOM}); });
     ov.appendChild(h); ov.appendChild(p); ov.appendChild(b); board.appendChild(ov);
   }
+}
+function renderReward(board){
+  var r = state.reward;
+  if (!r) return;
+  var ov = document.createElement('div'); ov.className = 'overlay reward';
+  var h = document.createElement('h3'); h.textContent = '关卡奖励 · 第 ' + r.stage + ' 关通过';
+  var p = document.createElement('p');
+  p.textContent = '【' + r.tierName + '】武器三选一 · 共 5 阶依次递增（每通过 2 关一次）';
+  ov.appendChild(h); ov.appendChild(p);
+  var row = document.createElement('div'); row.className = 'wrow';
+  (r.options || []).forEach(function(w, i){
+    var d = document.createElement('div'); d.className = 'wcard'; d.dataset.index = i;
+    d.innerHTML = '<div class="wt">' + r.tierName + '</div>' +
+      '<div class="wn">' + w.name + '</div>' +
+      '<div class="wd">' + w.desc + '</div>' +
+      '<div class="wp">点击选择 →</div>';
+    d.addEventListener('click', function(){ post('/api/pickweapon', {room:ROOM, index:i}); });
+    row.appendChild(d);
+  });
+  ov.appendChild(row);
+  var tip = document.createElement('p');
+  tip.textContent = '武器为全队永久增益，本局不可更换；下一关敌方等级与阵容继续增强。';
+  ov.appendChild(tip);
+  board.appendChild(ov);
 }
 function targetsByCell(){
   var m = {};
@@ -238,12 +307,13 @@ function targetsByCell(){
 function unitNode(f){
   var d = document.createElement('div');
   d.className = 'unit ' + lineColor(f.line) + (f.side === 'enemy' ? ' enemy' : '') +
-    (state.phase === 'battle' && f.moved ? ' spent' : '') +
+    (state.phase === 'battle' && f.moved ? ' spent' : '') + (f.boss ? ' boss' : '') +
     (state.selected && state.selected.id === f.id ? ' selected' : '');
   d.style.left = (f.x / state.constants.boardCols * 100) + '%';
   d.style.top = (f.y / state.constants.boardRows * 100) + '%';
   d.dataset.fid = f.id; d.dataset.uid = f.uid || ''; d.dataset.x = f.x; d.dataset.y = f.y;
-  d.title = f.name + '｜' + Math.round(f.atk) + ' 攻 / 射程 ' + f.range;
+  d.title = f.name + (f.boss ? '（首领）' : '') + '｜' + (f.level || 1) + ' 级 · ' + f.star + '★｜' +
+    Math.round(f.atk) + ' 攻 / 射程 ' + f.range;
   var body = document.createElement('div'); body.className = 'body';
   body.innerHTML = '<div class="nm">' + f.name.slice(0,2) + '</div>' +
     '<div class="st">' + '★'.repeat(f.star) + ' 射' + f.range + '</div>';

@@ -18,7 +18,7 @@ from .game import manager
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 
-app = FastAPI(title="诸神残局 · 服务端", version="3.0")
+app = FastAPI(title="诸神残局 · 单机肉鸽挑战", version="4.0")
 app.mount("/static", StaticFiles(directory=str(WEB)), name="static")
 
 
@@ -101,7 +101,7 @@ def index() -> FileResponse:
 
 @app.get("/health")
 def health() -> Dict[str, str]:
-    return {"status": "ok", "mode": "server-authoritative"}
+    return {"status": "ok", "mode": "single-player-roguelike", "state": "server-authoritative"}
 
 
 # --------------------------------------------------------------- game api
@@ -150,6 +150,13 @@ async def autodeploy(req: RoomReq) -> Dict[str, Any]:
 async def faith(req: FaithReq) -> Dict[str, Any]:
     manager.get(req.room).choose_faith(req.choice)
     return await publish(req.room, req.playerId, "faith")
+
+
+@app.post("/api/pickweapon")
+async def pick_weapon(req: IndexReq) -> Dict[str, Any]:
+    """每过 2 关的武器三选一；未选完前 phase=reward，不能开下一关。"""
+    manager.get(req.room).pick_weapon(req.index)
+    return await publish(req.room, req.playerId, "pickweapon")
 
 
 @app.post("/api/start")
