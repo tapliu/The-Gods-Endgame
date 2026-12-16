@@ -2,64 +2,154 @@
   {
     "key": "warden",
     "file": "models/warden.glb",
-    "verts": 120,
-    "tris": 212,
-    "bytes": 12472
+    "verts": 336,
+    "tris": 112,
+    "bytes": 22348,
+    "palette": 6,
+    "bones": 3,
+    "textures": [
+      "baseColor",
+      "metallicRoughness"
+    ],
+    "animations": [
+      "idle",
+      "attack"
+    ]
   },
   {
     "key": "rime",
     "file": "models/rime.glb",
-    "verts": 126,
-    "tris": 232,
-    "bytes": 12884
+    "verts": 228,
+    "tris": 76,
+    "bytes": 16476,
+    "palette": 4,
+    "bones": 3,
+    "textures": [
+      "baseColor",
+      "metallicRoughness"
+    ],
+    "animations": [
+      "idle",
+      "attack"
+    ]
   },
   {
     "key": "sapsayer",
     "file": "models/sapsayer.glb",
-    "verts": 180,
-    "tris": 336,
-    "bytes": 15856
+    "verts": 348,
+    "tris": 116,
+    "bytes": 22968,
+    "palette": 4,
+    "bones": 3,
+    "textures": [
+      "baseColor",
+      "metallicRoughness"
+    ],
+    "animations": [
+      "idle",
+      "attack"
+    ]
   },
   {
     "key": "candle",
     "file": "models/candle.glb",
-    "verts": 140,
-    "tris": 256,
-    "bytes": 13656
+    "verts": 324,
+    "tris": 108,
+    "bytes": 21752,
+    "palette": 6,
+    "bones": 3,
+    "textures": [
+      "baseColor",
+      "metallicRoughness"
+    ],
+    "animations": [
+      "idle",
+      "attack"
+    ]
   },
   {
     "key": "priest",
     "file": "models/priest.glb",
-    "verts": 208,
-    "tris": 400,
-    "bytes": 17520
+    "verts": 444,
+    "tris": 148,
+    "bytes": 28196,
+    "palette": 5,
+    "bones": 3,
+    "textures": [
+      "baseColor",
+      "metallicRoughness"
+    ],
+    "animations": [
+      "idle",
+      "attack"
+    ]
   },
   {
     "key": "herald",
     "file": "models/herald.glb",
-    "verts": 156,
-    "tris": 296,
-    "bytes": 14556
+    "verts": 360,
+    "tris": 120,
+    "bytes": 23576,
+    "palette": 5,
+    "bones": 3,
+    "textures": [
+      "baseColor",
+      "metallicRoughness"
+    ],
+    "animations": [
+      "idle",
+      "attack"
+    ]
   },
   {
     "key": "broker",
     "file": "models/broker.glb",
-    "verts": 156,
-    "tris": 296,
-    "bytes": 14604
+    "verts": 360,
+    "tris": 120,
+    "bytes": 23652,
+    "palette": 5,
+    "bones": 3,
+    "textures": [
+      "baseColor",
+      "metallicRoughness"
+    ],
+    "animations": [
+      "idle",
+      "attack"
+    ]
   },
   {
     "key": "devourer",
     "file": "models/devourer.glb",
-    "verts": 204,
-    "tris": 372,
-    "bytes": 17160
+    "verts": 396,
+    "tris": 132,
+    "bytes": 25604,
+    "palette": 5,
+    "bones": 3,
+    "textures": [
+      "baseColor",
+      "metallicRoughness"
+    ],
+    "animations": [
+      "idle",
+      "attack"
+    ]
   },
   {
     "key": "faceless",
     "file": "models/faceless.glb",
-    "verts": 128,
-    "tris": 232,
-    "bytes": 12972
+    "verts": 264,
+    "tris": 88,
+    "bytes": 18448,
+    "palette": 5,
+    "bones": 3,
+    "textures": [
+      "baseColor",
+      "metallicRoughness"
+    ],
+    "animations": [
+      "idle",
+      "attack"
+    ]
   }
 ]

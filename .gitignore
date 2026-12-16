@@ -20,4 +20,8 @@ _c.js
 .workbuddy/tmp/*.html
 .workbuddy/tmp/*.tgz
 .workbuddy/tmp/package/
-.workbuddy/tmp/scene3d_test/
+# scene3d_test 只忽略 Three.js 副本，验证脚本本身入库
+.workbuddy/tmp/scene3d_test/three.module.js
+.workbuddy/tmp/scene3d_test/GLTFLoader.js
+.workbuddy/tmp/scene3d_test/BufferGeometryUtils.js
+.workbuddy/tmp/scene3d_test/SkeletonUtils.js

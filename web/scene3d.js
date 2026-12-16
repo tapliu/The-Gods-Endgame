@@ -1,10 +1,13 @@
 /* 3D 棋子渲染层（Three.js + GLB）。
  * 设计：DOM 仍负责全部命中/拖动/小窗交互；本层只做视觉，canvas 覆盖棋盘但不拦截指针。
  * 相机垂直俯视 + 模型前倾，保证 3D 模型脚底与 DOM 格子中心严格对齐。
- * 动画：每个 GLB 自带 idle（悬浮）/attack（前冲）；受击闪烁、选中脉冲、布阵补间在此实现。
+ * v0.2 模型为 low poly 卡通 / PBR 双贴图 / 三骨骼蒙皮：idle 呼吸摆头、attack 前冲均由
+ * GLB 骨骼动画驱动，必须用 SkeletonUtils.clone 复制独立骨架；受击闪烁、选中脉冲、
+ * 布阵补间在此实现（材质逐实例克隆，避免闪烁串色）。
  */
 import * as THREE from 'three';
 import { GLTFLoader } from '/static/vendor/GLTFLoader.js';
+import { clone as cloneSkinned } from '/static/vendor/SkeletonUtils.js';
 
 const LINE_COLORS = { elder: 0x8fb98d, covenant: 0xe0c884, abyss: 0xc988a8 };
 const FOE_COLOR = 0xe08b81;
@@ -31,7 +34,7 @@ function loadModel(key){
 
 function makeRing(color, enemy){
   const geo = new THREE.RingGeometry(0.30, 0.40, 24);
-  const mat = new THREE.MeshBasicMaterial({ color, transparent:true, opacity: enemy ? 0.75 : 0.55, side:THREE.DoubleSide, depthWrite:false });
+  const mat = new THREE.MeshBasicMaterial({ color, transparent:true, opacity: enemy ? 0.55 : 0.38, side:THREE.DoubleSide, depthWrite:false });
   const ring = new THREE.Mesh(geo, mat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.02;
@@ -67,12 +70,15 @@ async function createUnit(f){
 
   const gltfScene = await loadModel(f.key);
   if (!gltfScene || units.get(f.id) !== u) return;   // 已移除或加载失败
-  const model = gltfScene.clone(true);
-  // 顶点色 + 贴图材质保留；确保不受光也可见
+  // SkinnedMesh 必须用 SkeletonUtils.clone，普通 clone(true) 会共享原骨架导致多实例动画串联
+  const model = cloneSkinned(gltfScene);
   model.traverse(o => {
     if (o.isMesh){
-      if (o.material){ o.material.side = THREE.DoubleSide; }
+      // 逐实例克隆材质：受击泛红只作用于本单位；贴图仍共享缓存中的 Texture
+      if (o.material) o.material = o.material.clone();
+      if (o.material) o.material.side = THREE.DoubleSide;
       o.castShadow = false; o.receiveShadow = false;
+      if (o.isSkinnedMesh) o.frustumCulled = false;   // 骨骼位移后包围盒可能失效
     }
   });
   wrap.add(model);
@@ -118,7 +124,14 @@ function sync(s, anim){
   for (const [id, u] of units){
     if (seen.has(id)) continue;
     if (u.group.parent) scene.remove(u.group);
-    u.group.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    // 模型几何/贴图由 modelCache 共享，只释放本实例独立资源
+    u.group.traverse(o => {
+      if (o.isMesh && o.material) o.material.dispose();
+      if (o === u.ring || (u.stars && o.parent === u.stars)){
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) o.material.dispose();
+      }
+    });
     units.delete(id);
   }
   // 攻击动画：优先用前端记录的本回合动作，否则按掉血兜底
@@ -150,7 +163,7 @@ function tick(){
     if (u.ring){
       const base = u.selected ? 1.12 + Math.sin(rayPhase*2)*0.08 : 1;
       u.ring.scale.setScalar(base);
-      u.ring.material.opacity = u.selected ? 0.95 : (u.enemy ? 0.75 : 0.55);
+      u.ring.material.opacity = u.selected ? 0.9 : (u.enemy ? 0.55 : 0.38);
       u.ring.material.color.setHex(u.selected ? 0xffd66a : (u.enemy ? FOE_COLOR : (LINE_COLORS[u.line] || 0xd7b46a)));
       if (u.defending) u.ring.material.color.setHex(0x7fbfe6);
     }

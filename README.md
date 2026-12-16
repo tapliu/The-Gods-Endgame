@@ -1,10 +1,10 @@
 # 《诸神残局》The Gods' Endgame
 
-以原创神魔幻想为题材的**单人 PvE 回合制战棋原型**：8×8 格子战场，拖动布阵，逐回合指挥三系棋子扛过 8 波神魔试炼。棋子以 **GLB 低模 + Three.js** 实时渲染，带待机/攻击动画与三系配色；项目采用**前后端分离**架构（FastAPI 服务端权威 + 原生 JS 前端），并为后续 WebSocket 多人联机预留了房间与玩家标识。
+以原创神魔幻想为题材的**单人 PvE 回合制战棋原型**：8×8 格子战场，拖动布阵，逐回合指挥三系棋子扛过 8 波神魔试炼。棋子以 **low poly 卡通 GLB + Three.js** 实时渲染（PBR 基础色/粗糙度贴图、三骨骼蒙皮、待机与攻击骨骼动画、三系配色）；项目采用**前后端分离**架构（FastAPI 服务端权威 + 原生 JS 前端），并为后续 WebSocket 多人联机预留了房间与玩家标识。
 
 灵感来自 Dota 自走棋系与经典格子战棋的**机制与气质**，设定全部原创，不借用任何版权期内的专有名词与美术。
 
-- 当前版本：**v0.1.0**（GLB + Three.js 3D 棋子版）
+- 当前版本：**v0.2.0**（low poly 卡通 / PBR 贴图 / 骨骼动画 GLB 版）
 - 设计/开发文档：`game-design/游戏开发大纲.md`
 - 规则与边界：`RULES.md`
 
@@ -117,21 +117,29 @@
 
 ---
 
-## 3D 棋子模型（v0.1.0）
+## 3D 棋子模型（v0.2.0 建模策略）
 
-棋子用 **GLB 模型 + Three.js** 实时渲染，替换了原先纯 DOM 色块的表现，规则与交互完全不变。
+棋子用 **low poly 卡通 GLB + Three.js** 实时渲染，替换了原先纯 DOM 色块的表现，规则与交互完全不变。
 
-- **技术栈**：Three.js r160（本地 `web/vendor/`，含 `GLTFLoader`）+ 程序化生成的 GLB 低模（几何体 + 顶点色 + 64×64 基础贴图 + glTF 动画轨道），无 CDN、无外部资源。
-- **模型清单**：9 个 GLB 在 `web/models/`，每个约 12–18 KB，含两个动画轨道——`idle`（待机悬浮微摆，循环）、`attack`（前冲回弹，一次性）。模型轮廓按棋子定位区分（见上表「3D 模型轮廓」列），配色按三系。
-- **渲染层**：`web/scene3d.js` 将 canvas 覆盖在棋盘上（`pointer-events:none`），DOM 仍负责点击/拖动/小窗等全部交互；正交俯视相机 + 模型前倾，脚底严格对齐格位。待机循环播放；攻击触发 `attack` 轨道；受击短暂泛红、选中金色底座脉冲、防御蓝色底座。
+| 策略 | 落地方式 |
+| --- | --- |
+| low poly 卡通、简洁、三角形少 | 基础几何一律低分段（box 12 / cone 12 / cyl 32 / 二十面体 20 / torus 64 三角），**每个模型 76–148 三角**（生成时硬上限 200）；逐面法线展开成硬边 flat shading，纯色块 + 顶亮底暗渐变，无高面数细节 |
+| PBR 基础色、粗糙度贴图 | 每个 GLB 内嵌两张 PNG：`baseColor`（调色板 atlas，每个部件色一块）与 `metallicRoughness`（G 通道粗糙度、B 通道金属度，按布料/木/金属/水晶/发光分档并随明度微调）；材质为 `MeshStandardMaterial`，`metallicFactor/roughnessFactor = 1`（取值来自贴图） |
+| 绑定骨骼 | glTF `skin` = `Root → Torso → Head` 三关节，`JOINTS_0`/`WEIGHTS_0` 按顶点高度高斯蒙皮，内联 `inverseBindMatrices`；输出 `SkinnedMesh` |
+| 待机动作 | `idle`（2.4s 循环）：Torso 呼吸起伏 + Head 左右轻摆，由骨骼通道驱动；`attack`（0.5s）：Torso 前冲回弹 + Head 前倾 |
+| 输出 GLB / 不要多余背景 | 单文件自包含 GLB（几何 + 两张贴图 + 骨架 + 动画采样器）；scene 仅含模型节点与骨架根，无地面、网格、灯光、相机、背景板 |
+| 适合网页游戏 | 9 个模型合计约 200 KB，单网格单材质单 draw call；Three.js r160 及 `GLTFLoader`/`SkeletonUtils` 全部本地化在 `web/vendor/`，无 CDN、无运行时外部资源 |
+
+- **模型清单**：`web/models/` 下 9 个 GLB（16–28 KB/个）+ `manifest.json`（三角数、调色板、骨骼、贴图、动画元数据）。轮廓按棋子定位区分，见上表「3D 模型轮廓」列；调色统一提亮提饱和保持三系色相，卡通感更强。
+- **渲染层**：`web/scene3d.js` 将 canvas 覆盖在棋盘上（`pointer-events:none`），DOM 仍负责点击/拖动/小窗等全部交互；正交俯视相机 + 模型前倾，脚底严格对齐格位。骨骼模型用 `SkeletonUtils.clone` 为每个实例复制独立骨架，材质逐实例克隆避免受击闪烁串色；待机循环、攻击触发 `attack` 轨道、受击泛红、选中金色底座脉冲、防御蓝色底座。
 - **降级**：WebGL 不可用时自动回退为原平面棋子，不影响可玩性。
-- **重新生成模型**：`.venv\Scripts\python.exe tools/gen_models.py`（依赖 numpy / pillow / trimesh / scipy，固定随机种子，输出可复现）。模型刻意为原创低多边形几何拼装，不引用任何版权美术。
+- **重新生成模型**：`.venv\Scripts\python.exe tools/gen_models.py`（依赖 numpy / pillow / trimesh / scipy，固定随机种子，输出可完全复现）。模型为原创低多边形几何拼装，不引用任何版权美术。调缩放/倾角只需改 `web/scene3d.js` 顶部 `UNIT_SCALE`、`MODEL_TILT`，无需重新生成。
 
 ---
 
 ## 装备
 
-**当前版本（v0.0.1）未实现装备系统。** 装备、装备合成、装备栏均已明确列为「不做」范围（见 `RULES.md` 与设计大纲）。棋子成长仅通过三合一升星与羁绊达成。若后续要加入，属于新系统，需要专门设计与平衡。
+**当前版本（v0.2.0）未实现装备系统。** 装备、装备合成、装备栏均已明确列为「不做」范围（见 `RULES.md` 与设计大纲）。棋子成长仅通过三合一升星与羁绊达成。若后续要加入，属于新系统，需要专门设计与平衡。
 
 ---
 
@@ -159,7 +167,7 @@
 - `server/game.py`：权威规则核心——CONFIG、商店/升星/布阵、羁绊、回合制战斗、敌方 AI、胜负结算、房间表 `GameManager`。
 - `server/main.py`：FastAPI——静态页面、REST 操作、WebSocket 房间广播。
 - `web/`：原生 HTML/CSS/JS，只渲染服务端快照并提交操作，不本地判定战斗；`scene3d.js` 为 Three.js GLB 棋子渲染层。
-- `tools/gen_models.py`：程序化生成 9 个 GLB 模型与贴图（离线工具，不参与运行时）。
+- `tools/gen_models.py`：程序化生成 9 个 GLB 模型、PBR 贴图、骨架与动画（离线工具，不参与运行时）。
 - 运行时依赖：fastapi / uvicorn / websockets（见 `requirements.txt`），无 npm、无前端框架、无账号系统、无外部资源；Three.js 已本地化为静态文件。建模依赖（numpy/pillow/trimesh/scipy）仅在重新生成模型时需要。
 
 ### REST API
@@ -184,9 +192,9 @@ zizouqi/
 │   ├── app.js       ← 渲染 / 拖动 / 小窗 / API / WS
 │   ├── scene3d.js   ← Three.js 3D 棋子渲染层（GLB 加载/动画/降级）
 │   ├── models/      ← 9 个 GLB 棋子模型 + manifest.json
-│   └── vendor/      ← 本地化 three.module.js / GLTFLoader / BufferGeometryUtils
+│   └── vendor/      ← three.module.js / GLTFLoader / BufferGeometryUtils / SkeletonUtils
 ├── tools/
-│   └── gen_models.py ← 程序化生成 GLB 模型与贴图（离线工具）
+│   └── gen_models.py ← 程序化生成 GLB 模型、PBR 贴图、骨架与动画（离线工具）
 ├── game-design/
 │   ├── 游戏开发大纲.md
 │   └── mvp/          ← 旧版单文件原型与 v1 备份（保留可回退）
@@ -202,8 +210,8 @@ zizouqi/
 - API：HTTP 端到端通过（建局 → 买 → 布阵 → 信仰 → 开战 → 选中 → 小窗选项 → 移动/攻击/防御 → 结束回合）。
 - WebSocket：初始快照、单客户端广播、双客户端同房间广播均通过。
 - 前端：`node --check` 通过；DOM 桩首屏渲染 64 格 + 战斗单位；`cmd_drag_smoke.js`（小窗拖拽/去重/边界）、`click_attack_smoke.js`（菜单两项、直接攻击、定向技能）全部通过。
-- 3D：9 个 GLB 经 `trimesh` 重载校验结构合法；真实 `GLTFLoader` 解析 54 项断言通过（几何/顶点色/UV/动画轨道可求值）；PNG 贴图字节级解码 9/9 合法；Chrome 无头模式实测 3D 棋子渲染成功、模型落在对应格位、三系配色与轮廓可辨，无 console 报错；WebGL 降级路径已在无 GPU 环境验证。
-- 验证脚本在 `.workbuddy/tmp/`（含 `scene3d_test/glb_parse.mjs`）。
+- 3D（v0.2）：9 个 GLB 经 `trimesh` 重载合法；`glb_v2_check.py` 225 项结构断言（三角数上限、双 PBR 贴图 PNG 解码、skin/IBM/蒙皮属性、骨骼动画通道、无背景节点）全过；真实 `GLTFLoader` 162 项解析断言全过（`SkinnedMesh`、3 骨骼、双贴图材质、idle 骨骼求值、`SkeletonUtils` 克隆体独立骨架与动画）；Chrome 无头实测模型正确落位、卡通配色与轮廓可辨、无 console 报错；WebGL 降级路径已在无 GPU 环境验证。
+- 验证脚本在 `.workbuddy/tmp/`（含 `glb_v2_check.py`、`scene3d_test/glb_parse.mjs`）；后者运行前需把 `web/vendor/` 下 4 个 Three.js 文件复制到 `scene3d_test/` 并将其中 `from 'three'` 改为 `from './three.module.js'`（Node 无 importmap）。
 - **尚未做真机浏览器人工试玩**：3D 手感、动画节奏与布局需实际点一遍确认。
 
 ---
@@ -216,6 +224,7 @@ zizouqi/
 
 ## 版本
 
+- **v0.2.0**：建模策略升级。9 个 GLB 重做为 low poly 卡通硬边（76–148 三角）、PBR 基础色 + 粗糙度双贴图、三骨骼蒙皮与骨骼驱动 idle/attack 动画，GLB 无任何背景节点；渲染层接入 `SkeletonUtils` 独立骨架克隆与逐实例材质；明快化调色、降低底座环视觉权重。
 - **v0.1.0**：棋子 3D 化。新增 9 个程序化 GLB 低模（顶点色 + 基础贴图 + idle/attack 动画），Three.js 渲染层叠加到棋盘，DOM 交互保持不变，WebGL 不可用时自动降级。
 - **v0.0.1**：首个可玩版本。8×8 回合制战棋、9 棋子三系羁绊、商店/升星/信仰腐化、8 波敌人、FastAPI 前后端与 WebSocket 房间预留、可拖拽操作小窗与点击直接攻击。
 
